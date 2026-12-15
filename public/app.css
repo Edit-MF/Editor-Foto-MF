@@ -1,0 +1,60 @@
+/* Monte Filmes · Seleção — mesmas cores, fontes e temas do portal (Escuro, Gold e Claro) */
+:root{--bg:#09090a;--bg2:#121214;--card:#17171a;--line:rgba(255,255,255,.12);--gold:#dcc08f;--gold2:#ecd8b3;--txt:#f5f2ec;--mut:#a4a4aa;--ok:#7fc79a;--warn:#e7b25a;--bad:#e07a6a;--logo:url(/logo-cream.png);--glow:rgba(220,192,143,.18);color-scheme:dark}
+html.gold{--bg:#052516;--bg2:#0a301f;--card:#0c3322;--line:rgba(217,183,125,.24);--gold:#d9b77d;--gold2:#e8cfa0;--txt:#f3efe6;--mut:#a9b8ac;--glow:rgba(217,183,125,.2)}
+html.light{--bg:#f6f1e7;--bg2:#efe8da;--card:#fffdf8;--line:rgba(5,37,22,.14);--gold:#9a6f2e;--gold2:#7d5a22;--txt:#0b2a1b;--mut:#5d6f63;--ok:#2f8a55;--warn:#b57a14;--bad:#b4493a;--logo:url(/logo-dark.png);--glow:rgba(154,111,46,.14);color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.55 Montserrat,system-ui,sans-serif;overflow-x:clip;min-height:100vh;
+  background-image:radial-gradient(900px 420px at 85% -10%,var(--glow),transparent 70%),radial-gradient(700px 360px at -10% 110%,var(--glow),transparent 70%);background-attachment:fixed}
+a{color:var(--gold)}
+h1,h2{font-family:Lora,Georgia,serif;font-weight:400;letter-spacing:-.01em;margin:0 0 10px}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.08}h2{font-size:22px;line-height:1.2}
+h1 em,h2 em{font-style:italic;color:var(--gold)}
+.eyebrow{font-size:11px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--gold);margin-bottom:8px}
+.sub{color:var(--mut)}
+/* topo */
+.topo{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:18px;padding:12px max(18px,env(safe-area-inset-right)) 12px max(18px,env(safe-area-inset-left));
+  background:color-mix(in srgb,var(--bg) 78%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.marca{display:flex;align-items:center;gap:12px;color:var(--txt);text-decoration:none}
+.lg{display:block;flex:none}.lg img{display:block;height:100%;width:auto}.lg .lg-c,html.light .lg .lg-d{display:none}html.light .lg .lg-c{display:block}
+.marca .lg{height:58px}
+.marca .mt{font-family:Lora,serif;font-size:18px;line-height:1}.marca small{display:block;font:600 10px Montserrat,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--gold);margin-top:4px}
+.nav{display:flex;gap:6px;margin-left:auto}
+.nav a{padding:9px 14px;border-radius:999px;color:var(--mut);text-decoration:none;font-weight:500;font-size:14px;border:1px solid transparent}
+.nav a.on{color:var(--txt);border-color:var(--line);background:var(--card)}
+.nav a:hover{color:var(--txt)}
+.tt{display:flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:999px}
+.tt button{width:22px;height:22px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
+.tt button.on{border-color:var(--gold)}
+.tt .e{background:#17171a}.tt .g{background:#0c3322}.tt .c{background:#f6f1e7}
+.eu{display:flex;align-items:center;gap:8px}
+.eu form{margin:0}
+.av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(180deg,var(--gold2),var(--gold));color:var(--bg);font-weight:600;font-size:14px}
+.main{max-width:1240px;margin:0 auto;padding:28px max(18px,env(safe-area-inset-right)) 60px max(18px,env(safe-area-inset-left))}
+@media(max-width:720px){.marca .mt{display:none}.marca .lg{height:50px}.topo{gap:10px}.nav a{padding:8px 11px;font-size:13px}.tt{display:none}.main{padding-top:20px}}
+/* peças */
+.card{background:color-mix(in srgb,var(--card) 88%,transparent);border:1px solid var(--line);border-radius:20px;padding:22px;box-shadow:0 18px 40px rgba(0,0,0,.18)}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.btn{white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 22px;border:0;border-radius:12px;cursor:pointer;text-decoration:none;
+  background:linear-gradient(180deg,var(--gold2),var(--gold));color:#141210;font:600 15px Montserrat,sans-serif;box-shadow:0 8px 24px var(--glow)}
+.btn:hover{filter:brightness(1.05)}
+.btn.o{background:none;border:1px solid var(--gold);color:var(--gold);box-shadow:none}
+.btn.xs{min-height:38px;padding:0 14px;font-size:13px}
+.btn.del{background:none;border:1px solid var(--bad);color:var(--bad);box-shadow:none}
+.chip{display:inline-flex;align-items:center;min-height:40px;padding:0 15px;margin:0 8px 8px 0;border:1px solid var(--line);border-radius:999px;color:var(--txt);text-decoration:none;font-size:14px;background:none}
+.chip.s{background:linear-gradient(180deg,var(--gold2),var(--gold));color:#141210;border-color:var(--gold);font-weight:600}
+.pill{display:inline-block;padding:4px 11px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid currentColor;white-space:nowrap}
+.p-ok{color:var(--ok)}.p-warn{color:var(--warn)}.p-bad{color:var(--bad)}.p-m{color:var(--mut)}
+.alert{display:flex;gap:10px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--card);margin-bottom:16px}
+.alert.ok{border-color:var(--ok)}.alert.erro{border-color:var(--bad)}
+.bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden}.bar b{display:block;height:100%;background:linear-gradient(90deg,var(--gold),var(--gold2));border-radius:99px}
+.fl{display:block;font-size:13px;font-weight:600;color:var(--mut);margin-bottom:6px}
+input,select{width:100%;min-height:48px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--txt);font:16px Montserrat,sans-serif}
+input[type=checkbox],input[type=radio]{width:20px;min-height:20px;height:20px;accent-color:var(--gold)}
+input:focus-visible,.btn:focus-visible,.chip:focus-visible,a:focus-visible,button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:10px 8px;border-top:1px solid var(--line)}th{color:var(--mut);font-weight:600;font-size:12px;border-top:0}
+/* entrar */
+.entrar{min-height:100vh;display:grid;place-items:center;padding:24px}
+.entrar .card{width:min(420px,100%);padding:34px 28px}
+.entrar .lg-grande{height:150px;margin:0 auto 18px;width:max-content}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

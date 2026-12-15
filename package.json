@@ -1,0 +1,15 @@
+{
+  "name": "monte-filmes-selecao",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Seleção de fotos da Monte Filmes: o computador dá 5, 3 ou 1 estrela, a equipe aprova e as estrelas e a edição vão para o Lightroom.",
+  "engines": { "node": ">=22.13" },
+  "type": "module",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "teste": "node --disable-warning=ExperimentalWarning src/teste.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}

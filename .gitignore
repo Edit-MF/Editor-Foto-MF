@@ -1,0 +1,7 @@
+node_modules
+dados
+.env
+*.db
+*.db-*
+*.log
+agente-selecao/config.txt

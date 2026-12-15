@@ -1,0 +1,75 @@
+// Teste do programa de seleção com fotos de mentira (geradas aqui). Rode: npm run teste
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { listarFotos, medir, darEstrelas, maiorPrevia } from './analise.js';
+import { gravar, xmpAtualizado, sidecarDe } from './xmp.js';
+
+let falhas = 0;
+const ok = (c, m) => { console.log(`${c ? '✓' : '✗ FALHOU'}  ${m}`); if (!c) falhas++; };
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-sel-'));
+
+// Uma "cena" com detalhes (listras e círculos), nítida ou desfocada, com mais ou menos luz
+const cena = async (semente, { blur = 0, luz = 1 } = {}) => {
+  const W = 1200, H = 800, px = Buffer.alloc(W * H * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = ((Math.sin((x + semente * 37) / 9) + Math.cos((y * (1 + semente % 3)) / 13)) * 60 + 128 + ((x * y + semente * 101) % 23)) * luz;
+    const i = (y * W + x) * 3; px[i] = Math.max(0, Math.min(255, v + 20)); px[i + 1] = Math.max(0, Math.min(255, v)); px[i + 2] = Math.max(0, Math.min(255, v - 25));
+  }
+  let s = sharp(px, { raw: { width: W, height: H, channels: 3 } });
+  if (blur) s = s.blur(blur);
+  return s.jpeg({ quality: 90 }).toBuffer();
+};
+// RAW de mentira: lixo + miniatura pequena + prévia grande (como as câmeras fazem)
+const rawFalso = async (jpg) => Buffer.concat([Buffer.from('FAKERAW\0'), Buffer.alloc(5000, 7), await sharp(jpg).resize(160).jpeg().toBuffer(), Buffer.alloc(3000, 1), jpg, Buffer.alloc(2000, 3)]);
+
+const fotos = [
+  ['IMG_001.CR3', await cena(1)], ['IMG_002.CR3', await cena(1, { blur: 0.6 })], ['IMG_003.CR3', await cena(1, { blur: 2 })], // rajada de 3
+  ['IMG_004.CR3', await cena(5)], ['IMG_005.CR3', await cena(9, { blur: 12 })], // tremida
+  ['IMG_006.CR3', await cena(13, { luz: 0.12 })], // muito escura
+  ['IMG_007.CR3', await cena(17)], ['IMG_008.CR3', await cena(21)], ['IMG_009.JPG', await cena(25)],
+];
+for (const [n, j] of fotos) fs.writeFileSync(path.join(tmp, n), n.endsWith('.JPG') ? j : await rawFalso(j));
+fs.writeFileSync(path.join(tmp, 'IMG_007.JPG'), fotos[6][1]); // RAW+JPG: fica só o RAW
+fs.writeFileSync(path.join(tmp, 'leia.txt'), 'não é foto');
+
+const lista = await listarFotos(tmp);
+ok(lista.length === 9 && !lista.some((p) => p.endsWith('IMG_007.JPG')) && !lista.some((p) => p.endsWith('.txt')), 'Lista só as fotos e prefere o RAW quando há RAW+JPG');
+const prev = maiorPrevia(fs.readFileSync(path.join(tmp, 'IMG_001.CR3')));
+ok(prev && prev.length === fotos[0][1].length, 'Acha a prévia grande dentro do RAW (não a miniatura)');
+
+const medidas = [];
+for (const [k, p] of lista.entries()) medidas.push({ nome: path.basename(p), caminho: p, ordemNome: k, ...(await medir(p)) });
+const m = Object.fromEntries(medidas.map((x) => [x.nome, x]));
+ok(m['IMG_001.CR3'].nitidez > m['IMG_005.CR3'].nitidez * 5, 'Foto tremida tem nitidez bem menor');
+ok(m['IMG_006.CR3'].luz < 28, 'Foto escura é medida como escura');
+ok(Buffer.from(m['IMG_001.CR3'].miniatura, 'base64')[0] === 0xff && m['IMG_001.CR3'].w === 480, 'Gera miniatura JPEG de 480 px');
+// as três primeiras foram "tiradas juntas"
+const t0 = Date.UTC(2026, 11, 12, 18);
+medidas.forEach((x, i) => { x.quando = t0 + (i < 3 ? i * 400 : 60000 * i); });
+darEstrelas(medidas);
+ok(m['IMG_001.CR3'].estrelas >= 3 && m['IMG_001.CR3'].grupo_n === 3 && /Melhor do grupo/.test(m['IMG_001.CR3'].motivo), 'Na rajada, a mais nítida fica como a melhor do grupo');
+ok(medidas.filter((x) => x.estrelas === 5).length >= 1, 'Pelo menos uma foto ganha 5 estrelas');
+ok(m['IMG_002.CR3'].estrelas === 3 && m['IMG_003.CR3'].estrelas === 1 && /Repetida de IMG_001/.test(m['IMG_003.CR3'].motivo), 'As repetidas ficam com 3 e 1 estrela, sem apagar');
+ok(m['IMG_005.CR3'].estrelas === 1 && /foco/.test(m['IMG_005.CR3'].motivo), 'Tremida fica com 1 estrela');
+ok(m['IMG_006.CR3'].estrelas === 1 && /escura/i.test(m['IMG_006.CR3'].motivo), 'Escura demais fica com 1 estrela');
+ok(medidas.every((x) => [1, 3, 5].includes(x.estrelas)), 'Toda foto recebe 5, 3 ou 1 estrela');
+
+// .xmp para o Lightroom
+const raw1 = path.join(tmp, 'IMG_001.CR3'), antes = fs.readFileSync(raw1);
+await gravar(raw1, 5, true);
+const x1 = fs.readFileSync(sidecarDe(raw1), 'utf8');
+ok(/xmp:Rating="5"/.test(x1) && /crs:Exposure2012="\+0.15"/.test(x1) && /<rdf:li>0, 14<\/rdf:li>/.test(x1), 'Grava estrelas e a edição Monte Filmes no .xmp');
+ok(fs.readFileSync(raw1).equals(antes), 'O arquivo RAW não é alterado');
+await gravar(raw1, 3, true);
+ok(/xmp:Rating="3"/.test(fs.readFileSync(sidecarDe(raw1), 'utf8')) && (fs.readFileSync(sidecarDe(raw1), 'utf8').match(/crs:Exposure2012/g) || []).length === 1, 'Gravar de novo só troca as estrelas (não duplica a edição)');
+const daEquipe = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:HasSettings="True" crs:Exposure2012="-0.50"/></rdf:RDF></x:xmpmeta>';
+const r2 = xmpAtualizado(daEquipe, 5, true);
+ok(/xmp:Rating="5"/.test(r2.texto) && /crs:Exposure2012="-0.50"/.test(r2.texto) && !r2.editou && /xmlns:xmp=/.test(r2.texto), 'Se a equipe já editou no Lightroom, mantém a edição e só põe as estrelas');
+const r3 = xmpAtualizado('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="2"/></rdf:RDF></x:xmpmeta>', 5, true);
+ok(/xmp:Rating="5"/.test(r3.texto) && /crs:Exposure2012/.test(r3.texto) && /<\/rdf:Description>/.test(r3.texto) && r3.editou, 'Em .xmp sem edição, acrescenta a edição e fecha a tag certinho');
+
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(falhas ? `\n${falhas} teste(s) falharam` : '\nTodos os testes do programa passaram ✔');
+process.exit(falhas ? 1 : 0);
