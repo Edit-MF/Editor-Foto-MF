@@ -9,7 +9,7 @@ export const router = express.Router();
 
 router.get('/entrar', (req, res) => {
   if (usuarioDa(req)) return res.redirect('/');
-  res.send(simples(req, 'Entrar', html`<h1 style="text-align:center;font-size:30px">Seleção de <em>fotos</em></h1>
+  res.send(simples(req, 'Entrar', html`<h1 style="text-align:center;font-size:30px">Editor de <em>foto</em></h1>
 <p class="sub" style="text-align:center;margin:0 0 22px">Acesso da equipe Monte Filmes</p>
 <form method="post" action="/entrar"><label class="fl" for="em">E-mail</label><input id="em" name="email" type="email" autocomplete="username" required style="margin-bottom:14px">
 <label class="fl" for="se">Senha</label><input id="se" name="senha" type="password" autocomplete="current-password" required style="margin-bottom:20px">

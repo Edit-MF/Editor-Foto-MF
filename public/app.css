@@ -1,4 +1,4 @@
-/* Monte Filmes · Seleção — mesmas cores, fontes e temas do portal (Escuro, Gold e Claro) */
+/* Editor de foto Monte Filmes — mesmas cores, fontes e temas do portal (Escuro, Gold e Claro) */
 :root{--bg:#09090a;--bg2:#121214;--card:#17171a;--line:rgba(255,255,255,.12);--gold:#dcc08f;--gold2:#ecd8b3;--txt:#f5f2ec;--mut:#a4a4aa;--ok:#7fc79a;--warn:#e7b25a;--bad:#e07a6a;--logo:url(/logo-cream.png);--glow:rgba(220,192,143,.18);color-scheme:dark}
 html.gold{--bg:#052516;--bg2:#0a301f;--card:#0c3322;--line:rgba(217,183,125,.24);--gold:#d9b77d;--gold2:#e8cfa0;--txt:#f3efe6;--mut:#a9b8ac;--glow:rgba(217,183,125,.2)}
 html.light{--bg:#f6f1e7;--bg2:#efe8da;--card:#fffdf8;--line:rgba(5,37,22,.14);--gold:#9a6f2e;--gold2:#7d5a22;--txt:#0b2a1b;--mut:#5d6f63;--ok:#2f8a55;--warn:#b57a14;--bad:#b4493a;--logo:url(/logo-dark.png);--glow:rgba(154,111,46,.14);color-scheme:light}

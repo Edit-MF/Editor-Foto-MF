@@ -1,5 +1,5 @@
 # Copie este arquivo, renomeie a cópia para config.txt e preencha abaixo.
-# PORTAL: o endereço do site da Seleção de fotos (o mesmo que você abre no navegador).
+# PORTAL: o endereço do site do Editor de foto (o mesmo que você abre no navegador).
 # CHAVE: aparece no site, na página Lotes > Gerar chave do computador.
 PORTAL=
 CHAVE=

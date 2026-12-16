@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title Monte Filmes - Selecao de fotos
+title Editor de foto Monte Filmes
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (

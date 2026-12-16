@@ -1,4 +1,4 @@
-# Monte Filmes · Seleção de fotos (Node com SQLite embutido)
+# Editor de foto Monte Filmes (Node com SQLite embutido)
 FROM node:24-slim
 WORKDIR /app
 COPY package*.json ./

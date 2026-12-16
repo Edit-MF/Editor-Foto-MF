@@ -1,5 +1,5 @@
-// Programa de Seleção de fotos da Monte Filmes (roda no computador onde está o HD).
-// Fica conversando com o site da Seleção: quando a equipe cria um lote, lê a pasta, dá as estrelas e manda as miniaturas;
+// Programa do Editor de foto Monte Filmes (roda no computador onde está o HD).
+// Fica conversando com o site do Editor: quando a equipe cria um lote, lê a pasta, dá as estrelas e manda as miniaturas;
 // quando a equipe aprova, grava as estrelas e a edição nos arquivos .xmp para o Lightroom. Nunca apaga nem move fotos.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,7 +20,7 @@ const hora = () => new Date().toLocaleTimeString('pt-BR');
 const log = (...a) => console.log(`[${hora()}]`, ...a);
 
 async function api(caminho, corpo) {
-  const r = await fetch(CFG.portal + '/api/selecao' + caminho, {
+  const r = await fetch(CFG.portal + '/api/editor' + caminho, {
     method: corpo ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + CFG.chave, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined,
   });
   const j = await r.json().catch(() => ({}));
@@ -50,7 +50,7 @@ async function analisar(lote) {
   darEstrelas(fotos);
   for (let i = 0; i < fotos.length; i += 30) {
     await api(`/lotes/${lote.id}/fotos`, { fotos: fotos.slice(i, i + 30).map((f) => ({ arquivo: f.nome, ordem: f.ordem, estrelas: f.estrelas, motivo: f.motivo, grupo: f.grupo, grupo_n: f.grupo_n,
-      nitidez: f.nitidez != null ? Math.round(f.nitidez) : null, luz: f.luz != null ? Math.round(f.luz) : null, tirada_em: f.quando ? new Date(f.quando).toISOString() : null, w: f.w, h: f.h, miniatura: f.miniatura })) });
+      nitidez: f.nitidez != null ? Math.round(f.nitidez) : null, luz: f.luz != null ? Math.round(f.luz) : null, tirada_em: f.quando ? new Date(f.quando).toISOString() : null, w: f.w, h: f.h, miniatura: f.miniatura, depois: f.depois, depois_pb: f.depois_pb })) });
   }
   const c = (n) => fotos.filter((f) => f.estrelas === n).length;
   await api(`/lotes/${lote.id}/progresso`, { status: 'selecao', total: fotos.length, analisadas: fotos.length, msg: '' });
@@ -67,7 +67,7 @@ async function gravarLote(lote) {
     if (!arq) { faltam++; continue; }
     if (!RAW.has(path.extname(arq).toLowerCase())) { jpg++; continue; }
     const editar = f.estrelas === 5 || (lote.incluir3 && f.estrelas === 3);
-    const r = await gravar(arq, f.estrelas, editar);
+    const r = await gravar(arq, f.estrelas, editar, { exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
     estrelas++; if (r.editou) editadas++;
   }
   const pre = lote.iniciais || 'MF', previa = lote.etapa !== 'completa';
@@ -89,9 +89,9 @@ async function ciclo() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (!/^https?:\/\//.test(CFG.portal)) { console.log('\n⚠ Coloque o endereço do site da Seleção no config.txt (linha PORTAL=...).\n'); process.exit(1); }
+  if (!/^https?:\/\//.test(CFG.portal)) { console.log('\n⚠ Coloque o endereço do site do Editor no config.txt (linha PORTAL=...).\n'); process.exit(1); }
   if (!CFG.chave) { console.log('\n⚠ Cole a chave do site no config.txt (linha CHAVE=...).\n'); process.exit(1); }
-  console.log(`\n⭐ Monte Filmes · Seleção de fotos\nSite: ${CFG.portal}\nDeixe esta janela aberta. Para fechar, feche a janela.\n`);
+  console.log(`\n⭐ Editor de foto Monte Filmes\nSite: ${CFG.portal}\nDeixe esta janela aberta. Para fechar, feche a janela.\n`);
   await ciclo();
   setInterval(ciclo, 15000);
 }

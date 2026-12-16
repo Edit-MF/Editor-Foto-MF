@@ -1,8 +1,8 @@
 {
-  "name": "monte-filmes-agente-selecao",
+  "name": "editor-de-foto-programa-pc",
   "version": "1.0.0",
   "private": true,
-  "description": "Programa do computador da Seleção de fotos: lê a pasta do casamento, dá as estrelas e grava para o Lightroom",
+  "description": "Programa do computador do Editor de foto Monte Filmes: seleciona, prepara a edição e grava para o Lightroom",
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": { "start": "node agente.js", "teste": "node teste-agente.js" },

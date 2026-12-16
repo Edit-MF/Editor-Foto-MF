@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
+import { depois } from './visual.js';
 import exifr from 'exifr';
 
 export const RAW = new Set(['.cr2', '.cr3', '.nef', '.arw', '.raf', '.dng', '.orf', '.rw2', '.pef', '.srw']);
@@ -96,9 +97,11 @@ export async function medir(arquivo) {
   const { data: d } = await base().resize(17, 16, { fit: 'fill' }).greyscale().raw().toBuffer({ resolveWithObject: true });
   const bits = [];
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) bits.push(d[y * 17 + x] > d[y * 17 + x + 1] ? 1 : 0);
-  const mini = await base().resize(480, 480, { fit: 'inside' }).jpeg({ quality: 72, mozjpeg: true }).toBuffer({ resolveWithObject: true });
+  const p480 = base().resize(480, 480, { fit: 'inside' });
+  const mini = await p480.clone().jpeg({ quality: 72, mozjpeg: true }).toBuffer({ resolveWithObject: true });
+  const [cor, pb] = await Promise.all([depois(p480), depois(p480, { pb: true })]);
   const dt = ex.DateTimeOriginal instanceof Date ? ex.DateTimeOriginal.getTime() + (Number(`0.${ex.SubSecTimeOriginal || 0}`) * 1000 || 0) : null;
-  return { nitidez, luz, estourado, escuro, hash: bits, quando: dt, w: mini.info.width, h: mini.info.height, miniatura: mini.data.toString('base64') };
+  return { nitidez, luz, estourado, escuro, hash: bits, quando: dt, w: mini.info.width, h: mini.info.height, miniatura: mini.data.toString('base64'), depois: cor.toString('base64'), depois_pb: pb.toString('base64') };
 }
 
 const dist = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += a[i] !== b[i]; return n; };

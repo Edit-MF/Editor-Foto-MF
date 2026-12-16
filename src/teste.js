@@ -7,7 +7,6 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mfs-teste-'));
 Object.assign(process.env, { DATA_DIR: tmp, DB_FILE: path.join(tmp, 't.db'), ADMIN_EMAIL: 'lucas@teste.local', ADMIN_SENHA: 'Inicial-123', ADMIN_NOME: 'Lucas' });
 const { app } = await import('./server.js');
 const { q } = await import('./db.js');
-const SEL = await import('./selecao.js');
 const server = app.listen(0);
 const base = `http://127.0.0.1:${server.address().port}`;
 let fails = 0;
@@ -54,45 +53,69 @@ await lucas.post('/sair', {});
 ok((await lucas.get('/')).loc === '/entrar', 'Sair encerra a sessão');
 await lucas.post('/entrar', { email: 'lucas@teste.local', senha: 'Senha-Nova-456' });
 
-// --- Seleção de fotos
-ok(SEL.iniciaisDe('Ana & Pedro') === 'A&P' && SEL.iniciaisDe('Júlia e Caio') === 'J&C', 'Iniciais do casal para o nome dos arquivos (A&P)');
+// --- 1. Seleção
+const ED = await import('./editor.js');
+ok(ED.iniciaisDe('Ana & Pedro') === 'A&P' && ED.iniciaisDe('Júlia e Caio') === 'J&C', 'Iniciais do casal para o nome dos arquivos (A&P)');
 let rs = await lucas.post('/novo', { nome: 'Nina & Fábio', data_evento: '2026-12-12', pasta: 'D:\\Casamentos\\NF\\RAW' });
-const lote = q.get("SELECT * FROM sel_lotes WHERE nome='Nina & Fábio'");
+const lote = q.get("SELECT * FROM lotes WHERE nome='Nina & Fábio'");
 ok(lote && lote.status === 'aguardando' && lote.iniciais === 'N&F' && rs.loc.startsWith(`/lote/${lote.id}`), 'Cria o lote, que espera o computador');
-ok(SEL.prazos(lote).previa === '2026-12-19' && SEL.prazos(lote).completa === '2027-01-26', 'Prazos da prévia (7 dias) e da completa (45 dias)');
-ok((await fetch(base + '/api/selecao/trabalho')).status === 401, 'O computador sem chave é recusado');
+ok(ED.prazos(lote).previa === '2026-12-19' && ED.prazos(lote).completa === '2027-01-26', 'Prazos da prévia (7 dias) e da completa (45 dias)');
+ok((await fetch(base + '/api/editor/trabalho')).status === 401, 'O computador sem chave é recusado');
 rs = await lucas.post('/chave', {});
 const chave = decodeURIComponent((rs.loc.match(/chave=([^&]+)/) || [])[1] || '');
-ok(/^mfsel_/.test(chave) && (await lucas.get(rs.loc)).text.includes(chave), 'Master gera a chave do computador e a vê uma vez');
-const api = (u, b) => fetch(base + '/api/selecao' + u, { method: b ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + chave, 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }).then((x) => x.json());
+ok(/^mfed_/.test(chave) && (await lucas.get(rs.loc)).text.includes(chave), 'Master gera a chave do computador e a vê uma vez');
+const api = (u, b) => fetch(base + '/api/editor' + u, { method: b ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + chave, 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }).then((x) => x.json());
 let tr = await api('/trabalho');
-ok(tr.analisar.some((l) => l.id === lote.id && l.pasta.includes('NF')), 'O computador recebe o lote para analisar com a pasta');
-await api(`/lotes/${lote.id}/progresso`, { status: 'analisando', total: 3, analisadas: 1 });
-ok((await lucas.get(`/lote/${lote.id}`)).text.includes('1 de 3 fotos'), 'A página mostra o progresso da análise');
+ok(tr.analisar.some((l) => l.id === lote.id && l.pasta.includes('NF')), 'O computador recebe o lote para selecionar, com a pasta');
+await api(`/lotes/${lote.id}/progresso`, { status: 'analisando', total: 4, analisadas: 1 });
+ok((await lucas.get(`/lote/${lote.id}`)).text.includes('1 de 4 fotos'), 'A página mostra o progresso');
 const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
 await api(`/lotes/${lote.id}/fotos`, { fotos: [
-  { arquivo: 'IMG_1.CR3', ordem: 1, estrelas: 5, motivo: 'Melhor do grupo de 2', grupo: 1, grupo_n: 2, miniatura: jpg },
-  { arquivo: 'IMG_2.CR3', ordem: 2, estrelas: 3, motivo: 'Repetida', grupo: 1, grupo_n: 2, miniatura: jpg },
-  { arquivo: '../IMG_3.CR3', ordem: 3, estrelas: 9, motivo: 'Fora de foco', grupo: 2, grupo_n: 1, miniatura: 'não é jpeg' }] });
-await api(`/lotes/${lote.id}/progresso`, { status: 'selecao', total: 3, analisadas: 3 });
-const fs3 = q.all('SELECT * FROM sel_fotos WHERE lote_id=? ORDER BY ordem', lote.id);
-ok(fs3.length === 3 && fs3[2].arquivo === '..IMG_3.CR3' && fs3[2].estrelas === 3 && !fs3[2].thumb && fs3[0].thumb, 'Fotos recebidas: nome sem pasta, estrela inválida vira 3, miniatura só se for JPEG');
+  { arquivo: 'IMG_1.CR3', ordem: 1, estrelas: 5, motivo: 'Melhor do grupo de 2', grupo: 1, grupo_n: 2, miniatura: jpg, depois: jpg, depois_pb: jpg },
+  { arquivo: 'IMG_2.CR3', ordem: 2, estrelas: 3, motivo: 'Repetida', grupo: 1, grupo_n: 2, miniatura: jpg, depois: jpg, depois_pb: jpg },
+  { arquivo: '../IMG_3.CR3', ordem: 3, estrelas: 9, motivo: 'Fora de foco', grupo: 2, grupo_n: 1, miniatura: 'não é jpeg' },
+  { arquivo: 'IMG_4.CR3', ordem: 4, estrelas: 1, motivo: 'Muito escura', grupo: 3, grupo_n: 1, miniatura: jpg }] });
+await api(`/lotes/${lote.id}/progresso`, { status: 'selecao', total: 4, analisadas: 4 });
+const fs4 = q.all('SELECT * FROM fotos WHERE lote_id=? ORDER BY ordem', lote.id);
+ok(fs4.length === 4 && fs4[2].arquivo === '..IMG_3.CR3' && fs4[2].estrelas === 3 && !fs4[2].thumb && fs4[0].thumb && fs4[0].depois && fs4[0].depois_pb, 'Fotos recebidas com antes, depois e P&B; nome sem pasta; estrela inválida vira 3');
 const pg = (await lucas.get(`/lote/${lote.id}?f=rep`)).text;
 ok(pg.includes('IMG_1.CR3') && pg.includes('IMG_2.CR3') && !pg.includes('IMG_3.CR3'), 'Filtro de repetidas');
-ok((await lucas.get(`/mini/${fs3[0].id}`)).status === 200 && (await anon.get(`/mini/${fs3[0].id}`)).status === 302, 'Miniatura só abre para quem entrou');
-await lucas.post(`/foto/${fs3[1].id}`, { estrelas: '5' }, { 'x-sel': '1' });
-ok(q.get('SELECT estrelas, mudou_por FROM sel_fotos WHERE id=?', fs3[1].id).estrelas === 5, 'A equipe muda as estrelas de uma foto');
+ok((await lucas.get(`/mini/${fs4[0].id}?v=depois`)).status === 200 && (await anon.get(`/mini/${fs4[0].id}`)).status === 302, 'Miniaturas só abrem para quem entrou');
+await lucas.post(`/foto/${fs4[1].id}`, { estrelas: '5' }, { 'x-sel': '1' });
+ok(q.get('SELECT estrelas FROM fotos WHERE id=?', fs4[1].id).estrelas === 5, 'A equipe muda as estrelas de uma foto');
 await api(`/lotes/${lote.id}/fotos`, { fotos: [{ arquivo: 'IMG_2.CR3', ordem: 2, estrelas: 1 }] });
-ok(q.get('SELECT estrelas FROM sel_fotos WHERE id=?', fs3[1].id).estrelas === 5, 'Nova análise não desfaz a estrela que a equipe mudou');
-await lucas.post(`/lote/${lote.id}/aprovar`, { etapa: 'completa', incluir3: '1' });
-const ap = q.get('SELECT * FROM sel_lotes WHERE id=?', lote.id);
-ok(ap.status === 'aprovado' && ap.etapa === 'completa' && ap.incluir3 === 1 && ap.aprovado_por === 'Lucas', 'Aprovar marca a etapa, as de 3 estrelas e quem aprovou');
+ok(q.get('SELECT estrelas FROM fotos WHERE id=?', fs4[1].id).estrelas === 5, 'Nova seleção não desfaz a estrela que a equipe mudou');
+ok((await lucas.get(`/lote/${lote.id}/edicao`)).loc.includes('erro='), 'A edição só abre depois da seleção');
+
+// --- 2. Edição
+rs = await lucas.post(`/lote/${lote.id}/selecionar`, { etapa: 'previa' });
+let l2 = q.get('SELECT * FROM lotes WHERE id=?', lote.id);
+ok(l2.status === 'edicao' && l2.etapa === 'previa' && rs.loc.startsWith(`/lote/${lote.id}/edicao`), 'Aprovar a seleção leva para a edição');
+let ed = (await lucas.get(`/lote/${lote.id}/edicao`)).text;
+ok(ed.includes('IMG_1.CR3') && ed.includes('IMG_2.CR3') && !ed.includes('IMG_4.CR3') && ed.includes('Depois'), 'A edição mostra as de 5 estrelas, com antes e depois');
+await lucas.post(`/foto/${fs4[0].id}/edicao`, { exp: '0.4', temp: '10', pb: '' });
+await lucas.post(`/foto/${fs4[1].id}/edicao`, { exp: '9', temp: '-99', pb: '1' });
+const a1 = q.get('SELECT exp, temp, pb FROM fotos WHERE id=?', fs4[0].id), a2 = q.get('SELECT exp, temp, pb FROM fotos WHERE id=?', fs4[1].id);
+ok(a1.exp === 0.4 && a1.temp === 10 && a1.pb === null && a2.exp === 1.5 && a2.temp === -20 && a2.pb === 1, 'Ajustes de luz, cor e P&B por foto (com limites)');
+await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'pb' });
+ok(q.get('SELECT estilo FROM lotes WHERE id=?', lote.id).estilo === 'pb' && q.get('SELECT pb FROM fotos WHERE id=?', fs4[1].id).pb === null, 'Estilo do lote em Preto e branco vale para todas');
+await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'cor' });
+await lucas.post(`/lote/${lote.id}/selecionar`, { etapa: 'completa', incluir3: '1' });
+ed = (await lucas.get(`/lote/${lote.id}/edicao`)).text;
+ok(ed.includes('..IMG_3.CR3') && q.get('SELECT incluir3 FROM lotes WHERE id=?', lote.id).incluir3 === 1, 'Incluir as de 3 estrelas na edição');
+
+// --- 3. Lightroom
+await lucas.post(`/lote/${lote.id}/enviar`, {});
+ok(q.get('SELECT status, enviado_por FROM lotes WHERE id=?', lote.id).enviado_por === 'Lucas', 'Mandar para o Lightroom registra quem mandou');
 tr = await api('/trabalho');
 const g = tr.gravar.find((l) => l.id === lote.id);
-ok(g && g.fotos.length === 3 && g.fotos.find((f) => f.arquivo === 'IMG_2.CR3').estrelas === 5, 'O computador recebe as estrelas finais para gravar no Lightroom');
-ok((await lucas.post(`/foto/${fs3[0].id}`, { estrelas: '1' })).status === 409, 'Depois de aprovado não muda estrela enquanto grava');
+const g1 = g?.fotos.find((f) => f.arquivo === 'IMG_1.CR3');
+ok(g && g.fotos.length === 4 && g.estilo === 'cor' && g.incluir3 === 1 && g1.exp === 0.4 && g1.temp === 10, 'O computador recebe estrelas, estilo e ajustes de cada foto');
+ok((await lucas.post(`/foto/${fs4[0].id}`, { estrelas: '1' })).status === 409 && (await lucas.post(`/foto/${fs4[0].id}/edicao`, { exp: '1' })).status === 409, 'Enquanto grava, nada muda');
 await api(`/lotes/${lote.id}/progresso`, { status: 'pronto', msg: 'Gravado' });
-ok(q.get('SELECT status FROM sel_lotes WHERE id=?', lote.id).status === 'pronto', 'O computador avisa que terminou');
+ok(q.get('SELECT status FROM lotes WHERE id=?', lote.id).status === 'pronto', 'O computador avisa que terminou');
+await lucas.post(`/lote/${lote.id}/reabrir`, {});
+ok(q.get('SELECT status FROM lotes WHERE id=?', lote.id).status === 'edicao', 'Dá para editar de novo depois de pronto');
 
 console.log(fails ? `\n${fails} teste(s) falharam` : '\nTodos os testes passaram ✔');
 server.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}

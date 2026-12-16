@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 export const DATA_DIR = process.env.DATA_DIR || path.resolve('dados');
 fs.mkdirSync(DATA_DIR, { recursive: true });
-const db = new DatabaseSync(process.env.DB_FILE || path.join(DATA_DIR, 'selecao.db'));
+const db = new DatabaseSync(process.env.DB_FILE || path.join(DATA_DIR, 'editor.db'));
 db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
 
 export const q = {

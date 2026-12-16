@@ -16,17 +16,35 @@ export const EDICAO = {
   SplitToningHighlightHue: '45', SplitToningHighlightSaturation: '6', SplitToningBalance: '-10', GrainAmount: '8', GrainSize: '20', GrainFrequency: '50',
   PostCropVignetteAmount: '-6', PostCropVignetteMidpoint: '50', PostCropVignetteFeather: '70', ToneCurveName2012: 'Custom',
 };
+// Preto e branco Monte Filmes (teste)
+export const PB = {
+  Exposure2012: '+0.10', Contrast2012: '+22', Highlights2012: '-30', Shadows2012: '+12', Whites2012: '+15', Blacks2012: '-10', Clarity2012: '+8',
+  ConvertToGrayscale: 'True', GrayMixerOrange: '+15', GrayMixerRed: '+5', GrayMixerYellow: '+5', GrayMixerGreen: '-10', GrayMixerBlue: '-15',
+  GrainAmount: '14', GrainSize: '22', GrainFrequency: '50',
+};
 const CURVA = ['0, 14', '60, 58', '128, 132', '196, 200', '255, 250'];
+const MARCA = 'Monte Filmes Editor';
+const sinal = (n, casas = 0) => (n >= 0 ? '+' : '') + n.toFixed(casas);
+
+// A edição de uma foto: o estilo (cor ou preto e branco) com os ajustes da equipe (luz em stops, cor de -20 fria a +20 quente)
+export function edicaoPara({ exp = 0, temp = 0, pb = false } = {}) {
+  const e = { ...EDICAO, ...(pb ? PB : {}) };
+  const luz = Math.max(-2, Math.min(2, Number(exp) || 0)), cor = Math.max(-30, Math.min(30, Math.round(Number(temp) || 0)));
+  e.Exposure2012 = sinal(parseFloat(e.Exposure2012) + luz, 2);
+  if (!pb) e.IncrementalTemperature = sinal(parseFloat(EDICAO.IncrementalTemperature) + cor);
+  return e;
+}
 
 export const sidecarDe = (arquivo) => arquivo.slice(0, -path.extname(arquivo).length) + '.xmp';
 const attrs = (o, pre) => Object.entries(o).map(([k, v]) => `\n   ${pre}:${k}="${v}"`).join('');
 
-export function xmpNovo(estrelas, editar) {
-  return `<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Monte Filmes Selecao">
+export function xmpNovo(estrelas, editar, ajustes) {
+  const ed = editar ? edicaoPara(ajustes) : null;
+  return `<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="${MARCA}">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
     xmlns:xmp="http://ns.adobe.com/xap/1.0/"${editar ? '\n    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"' : ''}
-   xmp:Rating="${estrelas}"${editar ? attrs(EDICAO, 'crs') : ''}>${editar ? `
+   xmp:Rating="${estrelas}"${ed ? attrs(ed, 'crs') : ''}>${editar ? `
    <crs:ToneCurvePV2012>
     <rdf:Seq>
 ${CURVA.map((p) => `     <rdf:li>${p}</rdf:li>`).join('\n')}
@@ -39,7 +57,7 @@ ${CURVA.map((p) => `     <rdf:li>${p}</rdf:li>`).join('\n')}
 }
 
 // Já existe .xmp (o Lightroom ou a câmera gravou)? Só troca a nota e, se ainda não houver edição, coloca a Monte Filmes.
-export function xmpAtualizado(txt, estrelas, editar) {
+export function xmpAtualizado(txt, estrelas, editar, ajustes) {
   let s = txt;
   if (/xmp:Rating="[^"]*"/.test(s)) s = s.replace(/xmp:Rating="[^"]*"/, `xmp:Rating="${estrelas}"`);
   else if (/<xmp:Rating>[^<]*<\/xmp:Rating>/.test(s)) s = s.replace(/<xmp:Rating>[^<]*<\/xmp:Rating>/, `<xmp:Rating>${estrelas}</xmp:Rating>`);
@@ -47,7 +65,7 @@ export function xmpAtualizado(txt, estrelas, editar) {
   const temEdicao = /crs:HasSettings="True"|crs:Exposure2012/.test(s);
   if (editar && !temEdicao) {
     const ns = /xmlns:crs=/.test(s) ? '' : '\n    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"';
-    s = s.replace(/<rdf:Description\b([^>]*?)(\/?)>/, (m, a, fecha) => `<rdf:Description${a}${ns}${attrs(EDICAO, 'crs')}>${`
+    s = s.replace(/<rdf:Description\b([^>]*?)(\/?)>/, (m, a, fecha) => `<rdf:Description${a}${ns}${attrs(edicaoPara(ajustes), 'crs')}>${`
    <crs:ToneCurvePV2012>
     <rdf:Seq>
 ${CURVA.map((p) => `     <rdf:li>${p}</rdf:li>`).join('\n')}
@@ -57,13 +75,14 @@ ${CURVA.map((p) => `     <rdf:li>${p}</rdf:li>`).join('\n')}
   return { texto: s, editou: editar && !temEdicao };
 }
 
-// Grava o .xmp de uma foto. Devolve { editou } (false quando já havia edição feita pela equipe, que é mantida)
-export async function gravar(arquivo, estrelas, editar) {
+// Grava o .xmp de uma foto. Devolve { editou } (false quando já havia edição feita pela equipe no Lightroom, que é mantida).
+// Um .xmp que este programa mesmo gravou (e o Lightroom ainda não mexeu) é refeito com os ajustes novos.
+export async function gravar(arquivo, estrelas, editar, ajustes) {
   const sc = sidecarDe(arquivo);
   let atual = null;
   try { atual = await fs.readFile(sc, 'utf8'); } catch {}
-  if (atual == null) { await fs.writeFile(sc, xmpNovo(estrelas, editar)); return { editou: editar }; }
-  const { texto, editou } = xmpAtualizado(atual, estrelas, editar);
+  if (atual == null || atual.includes(`x:xmptk="${MARCA}"`)) { await fs.writeFile(sc, xmpNovo(estrelas, editar, ajustes)); return { editou: editar }; }
+  const { texto, editou } = xmpAtualizado(atual, estrelas, editar, ajustes);
   if (texto !== atual) {
     await fs.copyFile(sc, sc + '.antes-da-selecao', constants.COPYFILE_EXCL).catch(() => {}); // guarda a versão original uma vez, por segurança
     await fs.writeFile(sc, texto);

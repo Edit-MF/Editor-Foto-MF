@@ -45,6 +45,7 @@ const m = Object.fromEntries(medidas.map((x) => [x.nome, x]));
 ok(m['IMG_001.CR3'].nitidez > m['IMG_005.CR3'].nitidez * 5, 'Foto tremida tem nitidez bem menor');
 ok(m['IMG_006.CR3'].luz < 28, 'Foto escura é medida como escura');
 ok(Buffer.from(m['IMG_001.CR3'].miniatura, 'base64')[0] === 0xff && m['IMG_001.CR3'].w === 480, 'Gera miniatura JPEG de 480 px');
+ok(['depois', 'depois_pb'].every((k) => Buffer.from(m['IMG_001.CR3'][k], 'base64')[0] === 0xff) && m['IMG_001.CR3'].depois !== m['IMG_001.CR3'].miniatura, 'Gera o depois (estilo Monte Filmes e P&B) para comparar');
 // as três primeiras foram "tiradas juntas"
 const t0 = Date.UTC(2026, 11, 12, 18);
 medidas.forEach((x, i) => { x.quando = t0 + (i < 3 ? i * 400 : 60000 * i); });
@@ -64,6 +65,11 @@ ok(/xmp:Rating="5"/.test(x1) && /crs:Exposure2012="\+0.15"/.test(x1) && /<rdf:li
 ok(fs.readFileSync(raw1).equals(antes), 'O arquivo RAW não é alterado');
 await gravar(raw1, 3, true);
 ok(/xmp:Rating="3"/.test(fs.readFileSync(sidecarDe(raw1), 'utf8')) && (fs.readFileSync(sidecarDe(raw1), 'utf8').match(/crs:Exposure2012/g) || []).length === 1, 'Gravar de novo só troca as estrelas (não duplica a edição)');
+await gravar(raw1, 5, true, { exp: -0.3, temp: 8 });
+const xa = fs.readFileSync(sidecarDe(raw1), 'utf8');
+ok(/crs:Exposure2012="-0.15"/.test(xa) && /crs:IncrementalTemperature="\+14"/.test(xa) && !/ConvertToGrayscale/.test(xa), 'Grava os ajustes de luz e cor da foto no .xmp');
+await gravar(raw1, 5, true, { pb: true });
+ok(/crs:ConvertToGrayscale="True"/.test(fs.readFileSync(sidecarDe(raw1), 'utf8')), 'Foto em preto e branco vai com o P&B Monte Filmes');
 const daEquipe = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:HasSettings="True" crs:Exposure2012="-0.50"/></rdf:RDF></x:xmpmeta>';
 const r2 = xmpAtualizado(daEquipe, 5, true);
 ok(/xmp:Rating="5"/.test(r2.texto) && /crs:Exposure2012="-0.50"/.test(r2.texto) && !r2.editou && /xmlns:xmp=/.test(r2.texto), 'Se a equipe já editou no Lightroom, mantém a edição e só põe as estrelas');

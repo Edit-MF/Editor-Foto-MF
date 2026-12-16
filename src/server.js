@@ -1,10 +1,10 @@
-// Monte Filmes · Seleção de fotos (projeto à parte do app.montefilmes.com)
+// Editor de foto Monte Filmes (projeto à parte do app.montefilmes.com)
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { criarMaster } from './auth.js';
 import { router as equipe } from './equipe.js';
-import { router as selecao, api } from './selecao.js';
+import { router as editor, api } from './editor.js';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 export const app = express();
@@ -17,7 +17,7 @@ app.use((req, res, next) => {
 });
 app.get('/saude', (_req, res) => res.send('ok'));
 app.use(express.static(path.join(aqui, '..', 'public'), { maxAge: '7d' }));
-app.use('/api/selecao', api); // o programa do computador (usa a chave, não o login)
+app.use('/api/editor', api); // o programa do computador (usa a chave, não o login)
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 // Formulários só valem vindos deste mesmo site
 app.use((req, res, next) => {
@@ -27,11 +27,11 @@ app.use((req, res, next) => {
   res.status(403).send('Pedido recusado.');
 });
 app.use(equipe);
-app.use(selecao);
+app.use(editor);
 app.use((_req, res) => res.status(404).send('Página não encontrada. <a href="/">Voltar</a>'));
 
 criarMaster();
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const porta = Number(process.env.PORT) || 3000;
-  app.listen(porta, () => console.log(`Seleção de fotos em http://localhost:${porta}`));
+  app.listen(porta, () => console.log(`Editor de foto em http://localhost:${porta}`));
 }

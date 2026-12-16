@@ -1,17 +1,19 @@
-MONTE FILMES - PROGRAMA DE SELEÇÃO DE FOTOS
-===========================================
+EDITOR DE FOTO MONTE FILMES - PROGRAMA DO COMPUTADOR
+===================================================
 
 O que ele faz
 - Fica ligado no computador onde está o HD das fotos.
-- Quando você cria um lote no site da Seleção de fotos,
+- Quando você cria um lote no site do Editor de foto,
   ele analisa a pasta: acha repetidas, tremidas, escuras ou estouradas.
 - Dá 5, 3 ou 1 estrela. NENHUMA foto é apagada ou alterada.
-- Depois que você aprova no site, ele grava as estrelas e a edição
-  Monte Filmes em arquivos .xmp ao lado de cada RAW.
+- No site você aprova a seleção e edita: escolhe o estilo, compara antes e
+  depois e ajusta luz, cor e preto e branco de cada foto.
+- Quando você manda para o Lightroom, ele grava as estrelas e a edição de
+  cada foto em arquivos .xmp ao lado de cada RAW.
 
 Como usar (uma vez só)
 1. Instale o Node.js (versão LTS) em https://nodejs.org
-2. No site da Seleção, na página Lotes, clique em "Gerar chave do computador".
+2. No site do Editor, na página Lotes, clique em "Gerar chave do computador".
 3. Dê dois cliques em iniciar-agente.bat. Na primeira vez ele abre o
    config.txt: coloque o endereço do site em PORTAL= e a chave em CHAVE=, e salve.
 4. Deixe a janela aberta enquanto trabalha.
