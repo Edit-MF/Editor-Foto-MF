@@ -57,8 +57,11 @@ await lucas.post('/entrar', { email: 'lucas@teste.local', senha: 'Senha-Nova-456
 const ED = await import('./editor.js');
 ok(ED.iniciaisDe('Ana & Pedro') === 'A&P' && ED.iniciaisDe('Júlia e Caio') === 'J&C', 'Iniciais do casal para o nome dos arquivos (A&P)');
 let rs = await lucas.post('/novo', { nome: 'Nina & Fábio', data_evento: '2026-12-12', pasta: 'D:\\Casamentos\\NF\\RAW' });
-const lote = q.get("SELECT * FROM lotes WHERE nome='Nina & Fábio'");
-ok(lote && lote.status === 'aguardando' && lote.iniciais === 'N&F' && rs.loc.startsWith(`/lote/${lote.id}`), 'Cria o lote, que espera o computador');
+let lote = q.get("SELECT * FROM lotes WHERE nome='Nina & Fábio'");
+ok(lote && lote.status === 'briefing' && lote.iniciais === 'N&F' && rs.loc.startsWith(`/lote/${lote.id}/detalhes`), 'Cria o lote e pede o briefing antes do computador começar');
+rs = await lucas.post(`/lote/${lote.id}/detalhes`, { nome: 'Nina & Fábio', pasta: 'D:\\Casamentos\\NF\\RAW', briefing: 'Explore todas as pastas' });
+lote = q.get("SELECT * FROM lotes WHERE nome='Nina & Fábio'");
+ok(lote.status === 'aguardando' && rs.loc === `/lote/${lote.id}` || rs.loc.startsWith(`/lote/${lote.id}?`), 'Salvar o briefing libera o computador para começar');
 ok(ED.prazos(lote).previa === '2026-12-19' && ED.prazos(lote).completa === '2027-01-26', 'Prazos da prévia (7 dias) e da completa (45 dias)');
 ok((await fetch(base + '/api/editor/trabalho')).status === 401, 'O computador sem chave é recusado');
 rs = await lucas.post('/chave', {});
@@ -145,12 +148,15 @@ rs = await lucas.post('/novo', { nome: 'Bia e Caio', data_evento: '2026-11-07', 
 const lb = q.get("SELECT * FROM lotes WHERE nome='Bia e Caio'");
 ok(lb.local === 'Sítio Bela Vista' && rs.loc.startsWith(`/lote/${lb.id}/detalhes`), 'Novo lote guarda o local e abre os detalhes do evento');
 ok((await lucas.post(`/lote/${lb.id}/detalhes`, { nome: 'Bia e Caio', cam0_nome: 'Dan', cam0_relogio: '_A1.ARW', cam0_hora: '99:99' })).loc.includes('erro='), 'Recusa hora do relógio inválida');
-await lucas.post(`/lote/${lb.id}/detalhes`, { nome: 'Bia e Caio', local: 'Sítio Bela Vista', cam0_nome: 'Dan', cam0_relogio: '_A1.ARW', cam0_hora: '15:42:10', cam1_nome: 'Ju', cam1_relogio: 'IMG_1.CR3', cam1_hora: '15:40', obs: '3 câmeras, drone sem relógio', estilo: 'pele natural' });
+await lucas.post(`/lote/${lb.id}/detalhes`, { nome: 'Bia e Caio', local: 'Sítio Bela Vista', cam0_nome: 'Dan', cam0_relogio: '_A1.ARW', cam0_hora: '15:42:10', cam1_nome: 'Ju', cam1_relogio: 'IMG_1.CR3', cam1_hora: '15:40', briefing: '3 câmeras, drone sem relógio', estilo: 'pele natural', evitar: 'cerimonialista', pastas: 'E:\\Drone\nF:\\Backup' });
 const pd = (await lucas.get(`/lote/${lb.id}/detalhes`)).text;
-ok(pd.includes('value="_A1.ARW"') && pd.includes('3 câmeras, drone sem relógio') && pd.includes('Estilo: pele natural'), 'Mostra as câmeras e as observações salvas');
+ok(pd.includes('value="_A1.ARW"') && pd.includes('3 câmeras, drone sem relógio') && pd.includes('Estilo: pele natural') && pd.includes('Evitar: cerimonialista'), 'Mostra o briefing, as câmeras e o que evitar');
 tr = await api('/trabalho');
 const ab = tr.analisar.find((l) => l.id === lb.id);
 ok(ab && ab.cameras.length === 2 && ab.cameras[0].hora === '15:42:10' && !('detalhes' in ab), 'O computador recebe as câmeras com a foto do relógio');
+ok(ab.pastas.length === 2 && ab.pastas[1] === 'F:\\Backup', 'O computador recebe as outras pastas para explorar');
+rs = await lucas.post(`/lote/${lb.id}/briefing`, { nome: 'Bia e Caio', briefing: 'explore tudo' });
+ok(rs.loc.includes('erro=') && q.get('SELECT detalhes FROM lotes WHERE id=?', lb.id).detalhes.includes('explore tudo'), 'Sem o Claude ligado, guarda o texto do briefing e avisa');
 
 console.log(fails ? `\n${fails} teste(s) falharam` : '\nTodos os testes passaram ✔');
 server.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}

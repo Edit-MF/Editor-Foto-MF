@@ -38,13 +38,31 @@ async function emParalelo(itens, n, fn) {
   await Promise.all(Array.from({ length: n }, async () => { while (i < itens.length) { const k = i++; await fn(itens[k], k); } }));
 }
 
+// Todas as pastas do lote: a pasta principal e as outras que o briefing pede para explorar (com todas as subpastas).
+// Cada foto ganha um nome único: o caminho a partir da pasta principal, ou "pasta›…" para as pastas de fora.
+const pastasDo = (lote) => [lote.pasta, ...(lote.pastas || [])].map((p) => String(p || '').trim()).filter(Boolean)
+  .filter((p, i, a) => a.findIndex((q) => path.resolve(q).toLowerCase() === path.resolve(p).toLowerCase()) === i);
+async function listarTudo(lote) {
+  const vistos = new Set(), out = [], faltam = [];
+  for (const raiz of pastasDo(lote)) {
+    if (!fs.existsSync(raiz)) { faltam.push(raiz); continue; }
+    for (const a of await listarFotos(raiz)) {
+      const k = path.resolve(a).toLowerCase(); if (vistos.has(k)) continue; vistos.add(k);
+      const rel = path.relative(lote.pasta, a);
+      const nome = (rel.startsWith('..') || path.isAbsolute(rel) ? path.basename(raiz) + path.sep + path.relative(raiz, a) : rel).replace(/[\\/]/g, '›');
+      out.push({ caminho: a, nome });
+    }
+  }
+  return { fotos: out, faltam };
+}
+
 async function analisar(lote) {
-  log(`📂 ${lote.nome}: lendo ${lote.pasta}`);
-  if (!fs.existsSync(lote.pasta)) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: `Não encontrei a pasta ${lote.pasta} neste computador. Confira o endereço e crie o lote de novo.` });
-  const arquivos = await listarFotos(lote.pasta);
-  if (!arquivos.length) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: 'A pasta não tem fotos RAW nem JPG.' });
+  log(`📂 ${lote.nome}: lendo ${pastasDo(lote).join(' + ')} (todas as subpastas)`);
+  if (!fs.existsSync(lote.pasta)) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: `Não encontrei a pasta ${lote.pasta} neste computador. Confira o endereço nos Detalhes do evento.` });
+  const lista = await listarTudo(lote), arquivos = lista.fotos.map((x) => x.caminho);
+  if (!arquivos.length) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: 'As pastas não têm fotos RAW nem JPG.' });
   await api(`/lotes/${lote.id}/progresso`, { status: 'analisando', total: arquivos.length, analisadas: 0, msg: '' });
-  const fotos = arquivos.map((a, k) => ({ nome: path.relative(lote.pasta, a).replace(/[\\/]/g, '›'), caminho: a, ordemNome: k }));
+  const fotos = lista.fotos.map((x, k) => ({ nome: x.nome, caminho: x.caminho, ordemNome: k }));
   let feitas = 0, ultimo = 0;
   await emParalelo(fotos, CFG.simultaneas, async (f) => {
     try { Object.assign(f, await medir(f.caminho)); } catch (e) { f.erro = String(e.message || e); }
@@ -66,14 +84,15 @@ async function analisar(lote) {
       nitidez: f.nitidez != null ? Math.round(f.nitidez) : null, luz: f.luz != null ? Math.round(f.luz) : null, tirada_em: f.quando ? new Date(f.quando).toISOString() : null, w: f.w, h: f.h, miniatura: f.miniatura, depois: f.depois, depois_pb: f.depois_pb })) });
   }
   const c = (n) => fotos.filter((f) => f.estrelas === n).length;
-  await api(`/lotes/${lote.id}/progresso`, { status: 'selecao', total: fotos.length, analisadas: fotos.length, msg: sinc });
+  const aviso = [`Li ${fotos.length} fotos em ${pastasDo(lote).length - lista.faltam.length} pasta(s), com todas as subpastas.`, lista.faltam.length ? `Não achei: ${lista.faltam.join(', ')}.` : '', sinc].filter(Boolean).join(' ');
+  await api(`/lotes/${lote.id}/progresso`, { status: 'selecao', total: fotos.length, analisadas: fotos.length, msg: aviso });
   log(`✅ ${lote.nome}: ${c(5)} com 5 estrelas, ${c(3)} com 3, ${c(1)} com 1. Esperando a aprovação no site.`);
 }
 
 async function gravarLote(lote) {
   log(`✍️ ${lote.nome}: gravando estrelas${lote.etapa ? ` (${lote.etapa})` : ''}`);
   if (!fs.existsSync(lote.pasta)) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: `Não encontrei a pasta ${lote.pasta} neste computador.` });
-  const porNome = new Map((await listarFotos(lote.pasta)).map((a) => [path.relative(lote.pasta, a).replace(/[\\/]/g, '›'), a]));
+  const porNome = new Map((await listarTudo(lote)).fotos.map((x) => [x.nome, x.caminho]));
   let estrelas = 0, editadas = 0, jpg = 0, faltam = 0;
   const revelar = [];
   for (const f of [...lote.fotos].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))) {

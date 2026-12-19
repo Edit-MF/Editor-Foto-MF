@@ -12,6 +12,7 @@ import { q, DATA_DIR } from './db.js';
 import { html, raw, dmy, dmyHm, back } from './util.js';
 import { precisaLogin } from './auth.js';
 import { layout } from './layout.js';
+import { entenderBriefing, temClaude } from './briefing.js';
 
 q.exec(`CREATE TABLE IF NOT EXISTS lotes(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, iniciais TEXT DEFAULT '', data_evento TEXT, pasta TEXT NOT NULL,
   status TEXT DEFAULT 'aguardando', total INTEGER DEFAULT 0, analisadas INTEGER DEFAULT 0, msg TEXT DEFAULT '', etapa TEXT DEFAULT 'previa',
@@ -31,7 +32,7 @@ const THUMBS = path.join(DATA_DIR, 'miniaturas');
 fs.mkdirSync(THUMBS, { recursive: true });
 
 export const STATUS = {
-  aguardando: ['Esperando o computador', 'p-m'], analisando: ['Selecionando', 'p-m'], selecao: ['Revise a seleção', 'p-warn'],
+  briefing: ['Esperando o briefing', 'p-warn'], aguardando: ['Esperando o computador', 'p-m'], analisando: ['Selecionando', 'p-m'], selecao: ['Revise a seleção', 'p-warn'],
   edicao: ['Na edição', 'p-warn'], aprovado: ['Editando no computador', 'p-m'], revisao: ['Revise a edição', 'p-warn'],
   entregar: ['Enviando para o drive', 'p-m'], entregue: ['Entregue', 'p-ok'], pronto: ['Pronto no Lightroom', 'p-ok'], erro: ['Erro', 'p-bad'],
 };
@@ -51,7 +52,8 @@ const MAX_CAM = 6;
 export const detalhesDe = (l) => {
   let d = {}; try { d = JSON.parse(l.detalhes || '{}') || {}; } catch {}
   const cameras = (Array.isArray(d.cameras) ? d.cameras : []).slice(0, MAX_CAM).map((c) => ({ nome: String(c.nome || ''), relogio: String(c.relogio || ''), hora: String(c.hora || ''), pastas: String(c.pastas || '') }));
-  return { cameras, obs: String(d.obs || ''), estilo: String(d.estilo || '') };
+  const lista = (v) => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
+  return { briefing: String(d.briefing || d.obs || ''), pastas: lista(d.pastas), cameras, estilo: String(d.estilo || ''), prioridades: String(d.prioridades || ''), evitar: String(d.evitar || ''), duvidas: lista(d.duvidas) };
 };
 const horaOk = (h) => /^\s*([01]?\d|2[0-3])\s*[:h]\s*[0-5]\d(\s*:\s*[0-5]\d)?\s*$/i.test(h);
 const contagem = (lid) => {
@@ -95,8 +97,8 @@ function passos(l, atual) {
 const topo = (l, titulo) => {
   const p = prazos(l);
   return html`<p class="sub" style="margin:0 0 8px"><a href="/">← Todos os lotes</a></p>
-<div class="ed-topo"><div><div class="eyebrow">${l.nome}${l.local ? ` · ${l.local}` : ''}${p ? ` · Prévia até ${dmy(p.previa)} · Completa até ${dmy(p.completa)}` : ''}</div><h1>${titulo}</h1></div><div class="row" style="gap:8px">${pill(l.status)}<a class="btn o xs" href="/lote/${l.id}/detalhes">Detalhes do evento</a></div></div>
-${(() => { const d = detalhesDe(l); const t = [d.cameras.length ? `${d.cameras.length} câmera${d.cameras.length > 1 ? 's' : ''}: ${d.cameras.map((c) => c.nome || c.relogio).join(', ')}` : '', d.estilo ? 'Estilo: ' + d.estilo : '', d.obs].filter(Boolean); return t.length ? html`<div class="ed-det sub">${t.map((x) => html`<div>${x}</div>`)}</div>` : ''; })()}
+<div class="ed-topo"><div><div class="eyebrow">${l.nome}${l.local ? ` · ${l.local}` : ''}${p ? ` · Prévia até ${dmy(p.previa)} · Completa até ${dmy(p.completa)}` : ''}</div><h1>${titulo}</h1></div><div class="row" style="gap:8px">${pill(l.status)}<a class="btn o xs" href="/lote/${l.id}/detalhes">Briefing da edição</a></div></div>
+${(() => { const d = detalhesDe(l); const t = [d.cameras.length ? `${d.cameras.length} câmera${d.cameras.length > 1 ? 's' : ''}: ${d.cameras.map((c) => c.nome || c.relogio).join(', ')}` : '', d.estilo ? 'Estilo: ' + d.estilo : '', d.prioridades ? 'Priorizar: ' + d.prioridades.replace(/\n+/g, '; ') : '', d.evitar ? 'Evitar: ' + d.evitar.replace(/\n+/g, '; ') : ''].filter(Boolean); return t.length ? html`<div class="ed-det sub">${t.map((x) => html`<div>${x}</div>`)}</div>` : ''; })()}
 ${l.msg ? html`<div class="alert${l.status === 'erro' ? ' erro' : ''}">${l.msg}</div>` : ''}`;
 };
 
@@ -117,7 +119,7 @@ router.get('/', (req, res) => {
 <label class="fl" for="ed-data">Data do casamento</label><input id="ed-data" name="data_evento" type="date" style="margin-bottom:14px">
 <label class="fl" for="ed-local">Local</label><input id="ed-local" name="local" maxlength="120" placeholder="Igreja, sítio, cidade" style="margin-bottom:14px">
 <label class="fl" for="ed-pasta">Pasta das fotos no computador</label><input id="ed-pasta" name="pasta" required maxlength="300" placeholder="D:\\Casamentos 2026\\Ana e Pedro\\RAW" style="margin-bottom:6px">
-<p class="sub" style="font-size:12px;margin:0 0 16px">Copie o endereço da pasta no Explorador de Arquivos (clique na barra de endereço e copie). Se o evento teve mais de uma câmera, use a pasta que tem todas elas. Depois de criar, abra <b>Detalhes do evento</b> para informar as câmeras.</p>
+<p class="sub" style="font-size:12px;margin:0 0 16px">Copie o endereço da pasta no Explorador de Arquivos (clique na barra de endereço e copie). Se o evento teve mais de uma câmera, use a pasta que tem todas elas. Depois de criar, você escreve ou fala o <b>briefing da edição</b> (pastas, câmeras, estilo).</p>
 <button class="btn">Começar →</button></form></div>
 <div class="card ed-pc"><h2>Computador</h2>
 <p style="margin:0 0 10px">${online ? raw('<span class="pill p-ok">Conectado</span>') : raw('<span class="pill p-bad">Desligado</span>')} ${ag ? html`<small class="sub">visto ${dmyHm(new Date(Number(ag)).toISOString())}</small>` : ''}</p>
@@ -137,8 +139,8 @@ router.post('/novo', (req, res) => {
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.body.data_evento || '') ? req.body.data_evento : null;
   if (!nome || !pasta) return back(res, '/', '', 'Preencha o nome do casal e a pasta.');
   const local = String(req.body.local || '').trim().slice(0, 120) || null;
-  const r = q.run('INSERT INTO lotes(nome, iniciais, data_evento, pasta, criado_por, local) VALUES(?,?,?,?,?,?)', nome, iniciaisDe(nome), data, pasta, req.user.nome, local);
-  back(res, `/lote/${r.lastInsertRowid}/detalhes`, 'Lote criado. Conte os detalhes do evento (câmeras, horário, observações) antes do computador começar.');
+  const r = q.run("INSERT INTO lotes(nome, iniciais, data_evento, pasta, criado_por, local, status) VALUES(?,?,?,?,?,?,'briefing')", nome, iniciaisDe(nome), data, pasta, req.user.nome, local);
+  back(res, `/lote/${r.lastInsertRowid}/detalhes`, 'Lote criado. Conte como deve ser a edição (pastas, câmeras, estilo) e clique em Salvar e começar.');
 });
 
 router.post('/chave', (req, res) => {
@@ -148,22 +150,34 @@ router.post('/chave', (req, res) => {
   res.redirect('/?chave=' + encodeURIComponent(k));
 });
 
-// ---------- Detalhes do evento ----------
+// ---------- Briefing e detalhes do evento ----------
 router.get('/lote/:id/detalhes', (req, res, next) => {
   const l = loteOu404(req); if (!l) return next();
   const d = detalhesDe(l), cams = [...d.cameras];
   while (cams.length < Math.min(MAX_CAM, Math.max(3, d.cameras.length + 1))) cams.push({ nome: '', relogio: '', hora: '', pastas: '' });
-  const comecou = !['aguardando'].includes(l.status), refaz = ['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.status);
+  const refaz = ['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.status), ia = temClaude();
   res.send(layout(req, 'lotes', l.nome, html`
-${topo(l, raw('Detalhes <em>do evento.</em>'))}
-<form method="post" action="/lote/${l.id}/detalhes">
-<div class="card"><h2>Evento</h2>
-<div class="ed-2"><div><label class="fl" for="dn">Nome do casal</label><input id="dn" name="nome" required maxlength="80" value="${l.nome}"></div>
-<div><label class="fl" for="dd">Data</label><input id="dd" name="data_evento" type="date" value="${l.data_evento || ''}"></div></div>
-<label class="fl" for="dl" style="margin-top:12px">Local</label><input id="dl" name="local" maxlength="120" value="${l.local || ''}" placeholder="Igreja, sítio, cidade">
+${topo(l, raw('Briefing <em>da edição.</em>'))}
+<form method="post" action="/lote/${l.id}/detalhes" id="ed-briefing">
+<div class="card"><h2>Como deve ser <em>esta edição?</em></h2>
+<p class="sub" style="font-size:13px;margin:0 0 12px">Escreva ou fale do seu jeito, como explicaria para um editor: quais pastas e HDs olhar, quantas câmeras foram usadas e de quem, qual foto do relógio usar para acertar o horário (e a hora que aparece nela), o estilo, o que priorizar e o que evitar.</p>
+<textarea id="db" name="briefing" rows="9" maxlength="6000" placeholder="Ex.: Casamento com 3 câmeras: a A7 III do Dan (pasta DAN a73, part 01 e part 02), a R6 da Ju (pasta JU) e o drone. Explore todas as pastas dentro de Fotos. A foto do relógio do Dan é a _A734711, marcando 15:42:10. Igreja com luz bem amarela, deixar a pele natural. Priorizar o noivo com a paisagem do Cristo e os avós. Evitar a cerimonialista e as fotos com olho fechado.">${d.briefing}</textarea>
+<div class="row" style="gap:10px;margin-top:10px;flex-wrap:wrap">
+<button type="button" class="btn o xs" id="ed-mic" hidden>🎙 Falar</button><span class="sub" id="ed-mic-st" style="font-size:12px"></span>
+${ia ? html`<button class="btn xs" formaction="/lote/${l.id}/briefing">Entender o briefing →</button>` : ''}</div>
+${ia ? html`<p class="sub" style="font-size:12px;margin:10px 0 0">Ao clicar em <b>Entender o briefing</b>, eu leio o texto e preencho os campos abaixo. Confira e salve.</p>`
+  : html`<p class="sub" style="font-size:12px;margin:10px 0 0">O texto fica salvo para a equipe. Preencha os campos abaixo, que são o que o computador segue.</p>`}
+${d.duvidas.length ? html`<div class="alert" style="margin-top:12px"><div><b>Faltou no briefing:</b>${d.duvidas.map((x) => html`<div>• ${x}</div>`)}</div></div>` : ''}
 </div>
-<div class="card" style="margin-top:18px"><h2>Câmeras <em>e horário</em></h2>
-<p class="sub" style="font-size:13px;margin:0 0 14px">Cada câmera grava o próprio horário, e quase nunca elas estão iguais. Para cada câmera, diga o nome do arquivo da <b>foto do relógio</b> (a foto de um relógio ou celular tirada com aquela câmera) e a <b>hora que aparece no relógio</b> nessa foto. O computador acerta o horário de todas as fotos daquela câmera (as que estão na mesma pasta da foto do relógio) e coloca as fotos das câmeras na ordem certa do dia.</p>
+
+<div class="card" style="margin-top:18px"><h2>O que o computador <em>vai seguir</em></h2>
+<label class="fl" for="dp">Pastas para explorar</label>
+<p class="sub" style="font-size:12px;margin:0 0 6px">O computador olha a pasta principal e <b>todas as subpastas</b> dela. Se as fotos estiverem em outros lugares (outro HD, outra pasta), coloque um endereço por linha.</p>
+<input name="pasta" maxlength="300" value="${l.pasta}" aria-label="Pasta principal" style="margin-bottom:8px">
+<textarea id="dp" name="pastas" rows="2" maxlength="2000" placeholder="E:\\Casamento Luiza e Pedro\\Drone">${d.pastas.join('\n')}</textarea>
+
+<h3 style="margin:20px 0 6px">Câmeras e horário</h3>
+<p class="sub" style="font-size:12px;margin:0 0 12px">Cada câmera grava o próprio horário. Com a <b>foto do relógio</b> de cada uma e a <b>hora que aparece no relógio</b>, o computador acerta o horário e põe as fotos de todas as câmeras na ordem certa do dia (as fotos na mesma pasta da foto do relógio são daquela câmera).</p>
 <div class="ed-cams">${cams.map((c, i) => html`<fieldset class="ed-cam"><legend>Câmera ${i + 1}</legend>
 <div class="ed-2"><div><label class="fl" for="c${i}n">Nome</label><input id="c${i}n" name="cam${i}_nome" maxlength="60" value="${c.nome}" placeholder="${i === 0 ? 'Sony A7 III do Dan' : i === 1 ? 'Canon R6 da Ju' : 'Drone'}"></div>
 <div><label class="fl" for="c${i}h">Hora no relógio</label><input id="c${i}h" name="cam${i}_hora" maxlength="8" value="${c.hora}" placeholder="${i === 0 ? '15:42:10' : ''}" inputmode="numeric"></div></div>
@@ -171,38 +185,81 @@ ${topo(l, raw('Detalhes <em>do evento.</em>'))}
 <details${c.pastas ? raw(' open') : ''}><summary class="sub" style="font-size:12px;margin-top:8px;cursor:pointer">Fotos desta câmera em mais de uma pasta?</summary>
 <label class="fl" for="c${i}p" style="margin-top:6px">Outras pastas desta câmera (uma por linha)</label><textarea id="c${i}p" name="cam${i}_pastas" rows="2" maxlength="600" placeholder="DAN a73 - part 02">${c.pastas}</textarea></details>
 </fieldset>`)}</div>
-${comecou ? html`<p class="sub" style="font-size:12px;margin:10px 0 0">A seleção já foi feita. Se mudar as câmeras, clique em <b>Salvar e refazer a seleção</b> para o computador reordenar as fotos (as estrelas que você mudou continuam).</p>` : ''}
+
+<div class="ed-2" style="margin-top:18px">
+<div><label class="fl" for="de">Estilo deste evento</label><textarea id="de" name="estilo" rows="3" maxlength="600" placeholder="Igreja com luz amarela forte, pele natural">${d.estilo}</textarea></div>
+<div><label class="fl" for="dpr">Priorizar</label><textarea id="dpr" name="prioridades" rows="3" maxlength="1500" placeholder="Noivo com a paisagem do Cristo&#10;Fotos com os avós">${d.prioridades}</textarea></div>
+<div><label class="fl" for="dev">Evitar</label><textarea id="dev" name="evitar" rows="3" maxlength="1500" placeholder="Cerimonialista&#10;Olhos fechados">${d.evitar}</textarea></div>
 </div>
-<div class="card" style="margin-top:18px"><h2>Observações</h2>
-<label class="fl" for="de">Estilo deste evento</label><textarea id="de" name="estilo" rows="2" maxlength="600" placeholder="Ex.: igreja com luz amarela forte, noiva pediu pele natural, mais P&amp;B na festa">${d.estilo}</textarea>
-<label class="fl" for="do" style="margin-top:12px">Tudo o que a equipe precisa saber</label><textarea id="do" name="obs" rows="5" maxlength="3000" placeholder="Ex.: 3 câmeras (Dan, Ju e drone). Cerimonialista de vestido azul aparece muito. Foto com os avós é prioridade.">${d.obs}</textarea>
+<p class="sub" style="font-size:12px;margin:10px 0 0">Estilo, Priorizar e Evitar aparecem no topo do lote para quem estiver selecionando e editando.</p>
 </div>
-<div class="row" style="gap:10px;margin-top:18px;flex-wrap:wrap"><button class="btn">Salvar</button>
+
+<div class="card" style="margin-top:18px"><h2>Evento</h2>
+<div class="ed-2"><div><label class="fl" for="dn">Nome do casal</label><input id="dn" name="nome" required maxlength="80" value="${l.nome}"></div>
+<div><label class="fl" for="dd">Data</label><input id="dd" name="data_evento" type="date" value="${l.data_evento || ''}"></div>
+<div><label class="fl" for="dl">Local</label><input id="dl" name="local" maxlength="120" value="${l.local || ''}" placeholder="Igreja, sítio, cidade"></div></div>
+</div>
+${refaz ? html`<p class="sub" style="font-size:12px;margin:14px 0 0">A seleção já foi feita. Se mudou pastas ou câmeras, use <b>Salvar e refazer a seleção</b> (as estrelas que você mudou continuam).</p>` : ''}
+<div class="row" style="gap:10px;margin-top:14px;flex-wrap:wrap"><button class="btn">${l.status === 'briefing' ? 'Salvar e começar a seleção →' : 'Salvar'}</button>
 ${refaz ? html`<button class="btn o" name="refazer" value="1">Salvar e refazer a seleção</button>` : ''}
 <a class="btn o" href="/lote/${l.id}">Voltar ao lote</a></div>
-</form>${raw(CSS)}${raw(JS)}`));
+</form>${raw(CSS)}${raw(JS)}${raw(JS_MIC)}`));
 });
 
-router.post('/lote/:id/detalhes', (req, res, next) => {
-  const l = loteOu404(req); if (!l) return next();
-  const b = req.body, txt = (v, n) => String(v || '').trim().slice(0, n);
+// Lê o formulário do briefing (sem gravar); devolve { erro } ou { campos, det }
+function lerBriefing(l, b) {
+  const txt = (v, n) => String(v || '').trim().slice(0, n);
   const cameras = [];
   for (let i = 0; i < MAX_CAM; i++) {
     const c = { nome: txt(b[`cam${i}_nome`], 60), relogio: txt(b[`cam${i}_relogio`], 200).replace(/^["']|["']$/g, ''), hora: txt(b[`cam${i}_hora`], 8), pastas: txt(b[`cam${i}_pastas`], 600) };
     if (!c.nome && !c.relogio && !c.hora && !c.pastas) continue;
-    if (c.hora && !horaOk(c.hora)) return back(res, `/lote/${l.id}/detalhes`, '', `Câmera ${i + 1}: escreva a hora assim: 15:42:10.`);
-    if (!!c.relogio !== !!c.hora) return back(res, `/lote/${l.id}/detalhes`, '', `Câmera ${i + 1}: preencha a foto do relógio e a hora que aparece nela.`);
+    if (c.hora && !horaOk(c.hora)) return { erro: `Câmera ${i + 1}: escreva a hora assim: 15:42:10.` };
+    if (!!c.relogio !== !!c.hora) return { erro: `Câmera ${i + 1}: preencha a foto do relógio e a hora que aparece nela.` };
     cameras.push(c);
   }
-  const nome = txt(b.nome, 80) || l.nome;
+  const nome = txt(b.nome, 80) || l.nome, pasta = txt(b.pasta, 300) || l.pasta;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(b.data_evento || '') ? b.data_evento : l.data_evento;
-  const det = JSON.stringify({ cameras, obs: txt(b.obs, 3000), estilo: txt(b.estilo, 600) });
-  q.run('UPDATE lotes SET nome=?, iniciais=?, data_evento=?, local=?, detalhes=? WHERE id=?', nome, nome === l.nome ? l.iniciais : iniciaisDe(nome), data, txt(b.local, 120) || null, det, l.id);
-  if (b.refazer === '1' && ['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.status)) {
-    q.run("UPDATE lotes SET status='aguardando', total=0, analisadas=0, msg='' WHERE id=?", l.id);
-    return back(res, `/lote/${l.id}`, 'Salvo. O computador vai refazer a seleção com o horário das câmeras acertado.');
+  const pastas = String(b.pastas || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 12).map((s) => s.slice(0, 300));
+  const det = { briefing: txt(b.briefing, 6000), pastas, cameras, estilo: txt(b.estilo, 600), prioridades: txt(b.prioridades, 1500), evitar: txt(b.evitar, 1500), duvidas: detalhesDe(l).duvidas };
+  return { campos: { nome, pasta, data, local: txt(b.local, 120) || null }, det };
+}
+const gravarBriefing = (l, { campos, det }) => q.run('UPDATE lotes SET nome=?, iniciais=?, data_evento=?, local=?, pasta=?, detalhes=? WHERE id=?',
+  campos.nome, campos.nome === l.nome ? l.iniciais : iniciaisDe(campos.nome), campos.data, campos.local, campos.pasta, JSON.stringify(det), l.id);
+
+router.post('/lote/:id/detalhes', (req, res, next) => {
+  const l = loteOu404(req); if (!l) return next();
+  const r = lerBriefing(l, req.body);
+  if (r.erro) return back(res, `/lote/${l.id}/detalhes`, '', r.erro);
+  gravarBriefing(l, r);
+  if (l.status === 'briefing') {
+    q.run("UPDATE lotes SET status='aguardando', msg='' WHERE id=?", l.id);
+    return back(res, `/lote/${l.id}`, 'Briefing salvo. O computador começa a seleção seguindo o briefing.');
   }
-  back(res, `/lote/${l.id}/detalhes`, 'Detalhes salvos.');
+  if (req.body.refazer === '1' && ['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.status)) {
+    q.run("UPDATE lotes SET status='aguardando', total=0, analisadas=0, msg='' WHERE id=?", l.id);
+    return back(res, `/lote/${l.id}`, 'Salvo. O computador vai refazer a seleção seguindo o briefing.');
+  }
+  back(res, `/lote/${l.id}/detalhes`, 'Briefing salvo.');
+});
+
+// "Entender o briefing": o Claude lê o texto e preenche pastas, câmeras, estilo, prioridades e o que falta
+router.post('/lote/:id/briefing', async (req, res, next) => {
+  const l = loteOu404(req); if (!l) return next();
+  const r = lerBriefing(l, Object.fromEntries(Object.entries(req.body).filter(([k]) => !/^cam\d/.test(k)))); // as câmeras vêm do briefing
+  if (r.erro) return back(res, `/lote/${l.id}/detalhes`, '', r.erro);
+  if (!r.det.briefing) return back(res, `/lote/${l.id}/detalhes`, '', 'Escreva ou fale o briefing primeiro.');
+  let e;
+  try { e = await entenderBriefing(r.det.briefing, { nome: r.campos.nome, data: r.campos.data, pasta: r.campos.pasta }); }
+  catch (err) { gravarBriefing(l, r); return back(res, `/lote/${l.id}/detalhes`, '', 'Salvei o texto, mas não consegui entender agora: ' + String(err.message || err).slice(0, 200)); }
+  const s = (v, n) => String(v || '').trim().slice(0, n);
+  const cams = (e.cameras || []).slice(0, MAX_CAM).map((c) => ({ nome: s(c.nome, 60), relogio: s(c.relogio, 200), hora: horaOk(c.hora || '') ? s(c.hora, 8) : '', pastas: s(c.pastas, 600) }));
+  const det = { ...r.det,
+    pastas: [...new Set([...r.det.pastas, ...(e.pastas || []).map((p) => s(p, 300)).filter(Boolean)])].slice(0, 12),
+    cameras: cams.length ? cams : detalhesDe(l).cameras,
+    estilo: s(e.estilo, 600) || r.det.estilo, prioridades: s(e.prioridades, 1500) || r.det.prioridades, evitar: s(e.evitar, 1500) || r.det.evitar,
+    duvidas: (e.duvidas || []).map((x) => s(x, 200)).filter(Boolean).slice(0, 8) };
+  gravarBriefing(l, { campos: r.campos, det });
+  back(res, `/lote/${l.id}/detalhes`, 'Pronto, preenchi os campos a partir do briefing. Confira e clique em Salvar.');
 });
 
 // ---------- 1. Seleção ----------
@@ -218,6 +275,7 @@ router.get('/lote/:id', (req, res, next) => {
   res.send(layout(req, 'lotes', l.nome, html`
 ${topo(l, l.status === 'aguardando' || l.status === 'analisando' ? raw('Olhando foto <em>por foto.</em>') : raw('Sua seleção, <em>em estrelas.</em>'))}
 ${passos(l, 'selecao')}
+${l.status === 'briefing' ? html`<div class="card"><p style="margin:0">Antes de começar, conte como deve ser esta edição.</p><p style="margin:12px 0 0"><a class="btn" href="/lote/${l.id}/detalhes">Escrever o briefing →</a></p></div>` : ''}
 ${l.status === 'aguardando' ? html`<div class="card"><p style="margin:0">Esperando o computador começar. Pasta: <b>${l.pasta}</b></p><p class="sub" style="font-size:13px">Deixe o programa aberto no computador onde está o HD.</p></div>` : ''}
 ${l.status === 'analisando' ? html`<div class="card"><div class="row" style="justify-content:space-between"><span>${l.analisadas} de ${l.total} fotos</span><b style="color:var(--gold)">${pct}%</b></div><div class="bar" style="margin-top:10px"><b style="width:${pct}%"></b></div><p class="sub" style="font-size:13px">Pode fechar esta página. As fotos aparecem aqui quando a seleção terminar.</p></div>` : ''}
 ${c.n && l.status !== 'analisando' ? html`
@@ -357,9 +415,9 @@ const loteDe = (req, res) => { const l = q.get('SELECT * FROM lotes WHERE id=?',
 // O que o computador tem para fazer: lotes para selecionar e lotes enviados para gravar no Lightroom
 api.get('/trabalho', (_req, res) => {
   const analisar = q.all("SELECT id, nome, iniciais, pasta, data_evento, detalhes FROM lotes WHERE status IN ('aguardando','analisando') ORDER BY id")
-    .map(({ detalhes, ...l }) => ({ ...l, cameras: detalhesDe({ detalhes }).cameras }));
+    .map(({ detalhes, ...l }) => { const d = detalhesDe({ detalhes }); return { ...l, cameras: d.cameras, pastas: d.pastas }; });
   const lote = (l) => ({
-    id: l.id, nome: l.nome, iniciais: l.iniciais, pasta: l.pasta, etapa: l.etapa, incluir3: l.incluir3, estilo: l.estilo, data_evento: l.data_evento, pasta_drive: nomePasta(l),
+    id: l.id, nome: l.nome, iniciais: l.iniciais, pasta: l.pasta, pastas: detalhesDe(l).pastas, etapa: l.etapa, incluir3: l.incluir3, estilo: l.estilo, data_evento: l.data_evento, pasta_drive: nomePasta(l),
     fotos: q.all('SELECT arquivo, estrelas, ordem, exp, temp, pb, limpar FROM fotos WHERE lote_id=? ORDER BY ordem', l.id),
   });
   const gravar = q.all("SELECT * FROM lotes WHERE status='aprovado' ORDER BY id").map(lote);
@@ -469,6 +527,13 @@ fetch(f.action,{method:'POST',headers:{'x-sel':'1','content-type':'application/x
 [].forEach.call(f.querySelectorAll('button'),function(x){var on=x===b;x.classList.toggle('on',on);x.setAttribute('aria-pressed',on)});f.closest('figure').classList.toggle('fraca',b.value==='1')}).catch(function(){f.submit()})},true)});
 document.querySelectorAll('.ed-et input').forEach(function(i){i.addEventListener('change',function(){document.querySelectorAll('.ed-et .chip').forEach(function(c){var x=c.querySelector('input');if(x)c.classList.toggle('s',x.checked)})})});</script>`;
 // Edição: comparar, ajustar luz/cor/P&B com prévia ao vivo e salvar sozinho
+// Ditado do briefing pelo microfone (Chrome, Edge e Safari falam português)
+const JS_MIC = `<script>(function(){var R=window.SpeechRecognition||window.webkitSpeechRecognition,b=document.getElementById('ed-mic'),st=document.getElementById('ed-mic-st'),t=document.getElementById('db');
+if(!R||!b||!t)return;b.hidden=false;var r=null,base='';
+b.addEventListener('click',function(){if(r){r.stop();return;}r=new R();r.lang='pt-BR';r.continuous=true;r.interimResults=true;base=t.value?t.value.replace(/\\s*$/,' '):'';
+r.onresult=function(e){var fin='',par='';for(var i=0;i<e.results.length;i++){(e.results[i].isFinal?(fin+=e.results[i][0].transcript):(par+=e.results[i][0].transcript));}t.value=base+fin+par;};
+r.onend=function(){r=null;b.textContent='🎙 Falar';st.textContent='';};r.onerror=function(e){st.textContent=e.error==='not-allowed'?'Libere o microfone no navegador.':'Não consegui ouvir. Tente de novo.';};
+r.start();b.textContent='■ Parar';st.textContent='Ouvindo… pode falar.';});})();</script>`;
 const JS_EDICAO = `<script>(function(){
 function mostra(f){var e=+f.dataset.exp,t=+f.dataset.temp,pb=f.dataset.pb==='1',img=f.querySelector('.cmp-d img'),ti=f.querySelector('.tint');
 img.style.filter='brightness('+(1+e*0.45).toFixed(2)+')';var s=pb?f.dataset.dp:f.dataset.dc;if(img.getAttribute('src')!==s)img.setAttribute('src',s);

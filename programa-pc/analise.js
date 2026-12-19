@@ -11,13 +11,13 @@ export const RAW = new Set(['.cr2', '.cr3', '.nef', '.arw', '.raf', '.dng', '.or
 export const JPG = new Set(['.jpg', '.jpeg']);
 export const ehFoto = (nome) => { const e = path.extname(nome).toLowerCase(); return RAW.has(e) || JPG.has(e); };
 
-// Lista as fotos da pasta (e das subpastas), em ordem de nome
+// Lista as fotos da pasta e de todas as subpastas (até 12 níveis), em ordem de nome
 export async function listarFotos(pasta) {
   const out = [];
   const anda = async (dir, nivel) => {
     for (const d of await fs.readdir(dir, { withFileTypes: true })) {
       const p = path.join(dir, d.name);
-      if (d.isDirectory() && nivel < 3 && !/^(\.|editadas$|entrega$)/i.test(d.name)) await anda(p, nivel + 1);
+      if (d.isDirectory() && nivel < 12 && !/^(\.|editadas$|entrega$)/i.test(d.name)) await anda(p, nivel + 1);
       else if (d.isFile() && ehFoto(d.name)) out.push(p);
     }
   };
