@@ -7,3 +7,7 @@ CHAVE=
 SIMULTANEAS=
 # Onde está o rawtherapee-cli.exe (deixe vazio para o programa procurar sozinho)
 RAWTHERAPEE=
+# Onde salvar os JPG editados (ex.: D:\CLAUDE - EDITOR\ENTREGAS). Vazio = pasta Entrega dentro da pasta das fotos.
+SAIDA=
+# XMP=nao para não escrever os arquivos .xmp (estrelas do Lightroom) ao lado dos RAW originais
+XMP=

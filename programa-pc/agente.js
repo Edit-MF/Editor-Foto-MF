@@ -17,9 +17,12 @@ const lerConfig = () => {
   const f = path.join(aqui, 'config.txt');
   if (!fs.existsSync(f)) { console.log('\n⚠ Falta o arquivo config.txt. Copie config.txt.exemplo, renomeie para config.txt e cole a chave do site.\n'); process.exit(1); }
   const c = Object.fromEntries(fs.readFileSync(f, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')).trim().toUpperCase(), l.slice(l.indexOf('=') + 1).trim()]));
-  return { portal: (c.PORTAL || '').replace(/\/+$/, ''), chave: c.CHAVE || '', simultaneas: Math.max(1, Math.min(8, Number(c.SIMULTANEAS) || Math.max(1, os.cpus().length - 1))), rawtherapee: c.RAWTHERAPEE || '' };
+  return { portal: (c.PORTAL || '').replace(/\/+$/, ''), chave: c.CHAVE || '', simultaneas: Math.max(1, Math.min(8, Number(c.SIMULTANEAS) || Math.max(1, os.cpus().length - 1))), rawtherapee: c.RAWTHERAPEE || '', saida: c.SAIDA || '', xmp: !/^(n|nao|não|0|false)$/i.test(c.XMP || 'sim') };
 };
 const CFG = lerConfig();
+// Onde ficam os JPG: na pasta SAIDA do config.txt (ex.: D:\CLAUDE - EDITOR\ENTREGAS\19.12.2026_Luiza e Pedro\Prévia),
+// ou, sem SAIDA, numa pasta Entrega dentro da pasta das fotos. Com SAIDA, nada é escrito na pasta das fotos originais.
+const saidaDo = (lote, etapa) => (CFG.saida ? pastaSaida(path.join(CFG.saida, lote.pasta_drive || String(lote.nome || lote.id)), etapa) : pastaSaida(lote.pasta, etapa));
 const hora = () => new Date().toLocaleTimeString('pt-BR');
 const log = (...a) => console.log(`[${hora()}]`, ...a);
 
@@ -101,6 +104,7 @@ async function gravarLote(lote) {
     if (!RAW.has(path.extname(arq).toLowerCase())) { jpg++; continue; }
     const editar = f.estrelas === 5 || (lote.incluir3 && f.estrelas === 3);
     if (editar) revelar.push({ arquivo: arq, nome: f.arquivo, limpar: f.limpar !== 0, exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
+    if (!CFG.xmp) continue; // XMP=nao: não escreve nada ao lado dos RAW
     const r = await gravar(arq, f.estrelas, editar, { exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
     estrelas++; if (r.editou) editadas++;
   }
@@ -108,7 +112,7 @@ async function gravarLote(lote) {
   // Revela os JPG finais sozinho com o RawTherapee, se estiver instalado
   const cli = acharRawTherapee(CFG.rawtherapee);
   if (cli && revelar.length) {
-    const etapa = previa ? 'previa' : 'completa', saida = pastaSaida(lote.pasta, etapa);
+    const etapa = previa ? 'previa' : 'completa', saida = saidaDo(lote, etapa);
     const prog = (msg, k, t) => api(`/lotes/${lote.id}/progresso`, { status: 'aprovado', total: t, analisadas: k, msg }).catch(() => {});
     // apaga só os JPG que este programa gerou antes (L&P1.jpg…), para a pasta ficar igual à seleção de agora
     if (fs.existsSync(saida)) { const re = new RegExp(`^${pre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${previa ? '' : '-'}\\d+\\.jpg$`, 'i'); for (const n of fs.readdirSync(saida)) if (re.test(n)) fs.rmSync(path.join(saida, n)); }
@@ -148,7 +152,7 @@ async function gravarLote(lote) {
 
 // Envia ao Google Drive os JPG aprovados: "19.12.2026_Luiza e Pedro/Prévia"
 async function entregarLote(lote) {
-  const previa = lote.etapa !== 'completa', saida = pastaSaida(lote.pasta, previa ? 'previa' : 'completa'), pre = lote.iniciais || 'MF';
+  const previa = lote.etapa !== 'completa', saida = saidaDo(lote, previa ? 'previa' : 'completa'), pre = lote.iniciais || 'MF';
   if (!fs.existsSync(saida)) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: `Não achei a pasta ${saida}. Mande editar de novo.` });
   const num = (n) => Number(/(\d+)\.jpg$/i.exec(n)?.[1] || 0);
   const re = new RegExp(`^${pre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${previa ? '' : '-'}\\d+\\.jpg$`, 'i');
