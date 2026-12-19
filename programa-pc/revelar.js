@@ -55,12 +55,15 @@ export async function medirCena(arquivo) {
 
 // Ganhos de cor por canal: luz quente (interna) é puxada para perto do neutro, mantendo um pouco do clima; luz de dia ganha só um leve calor
 // interna: quanto tirar do amarelo na luz quente (0 = deixa como a câmera, 1 = quase neutro)
-export const ESTILO = { interna: 0.8, alvoInterna: 1.06, saturacao: -12 };
+// Regra do estilo Monte Filmes. interna: null = automático pela cor da luz. Externa: saturação -12 (opção B, "mais suave", escolhida pelo Lucas)
+export const ESTILO = { interna: null, alvoInterna: 1.06, saturacao: -12 };
 export function ganhos(cena, temp = 0, interna = ESTILO.interna) {
   const ajuste = 1 + (Number(temp) || 0) / 100; // ajuste da equipe: +10 = 10% mais quente
   const rb = cena?.rb || 1;
   const INTERNA = 1.10;
-  let c = rb > INTERNA ? Math.pow(ESTILO.alvoInterna / rb, interna) : 1.03; // c < 1 esfria, c > 1 aquece
+  // escolha do Lucas (teste Luiza e Pedro): luz bem amarela (rb 1,39) = opção B (0,35); luz quente moderada (rb 1,17) = opção C (0,6)
+  const forca = interna ?? Math.max(0.35, Math.min(0.6, 0.6 - ((rb - 1.17) / (1.39 - 1.17)) * 0.25));
+  let c = rb > INTERNA ? Math.pow(ESTILO.alvoInterna / rb, forca) : 1.03; // c < 1 esfria, c > 1 aquece
   c *= ajuste;
   return { r: Math.sqrt(c), b: 1 / Math.sqrt(c), interna: rb > INTERNA };
 }

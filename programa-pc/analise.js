@@ -5,6 +5,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { depois } from './visual.js';
 import exifr from 'exifr';
+import { olhar } from './olhos.js';
 
 export const RAW = new Set(['.cr2', '.cr3', '.nef', '.arw', '.raf', '.dng', '.orf', '.rw2', '.pef', '.srw']);
 export const JPG = new Set(['.jpg', '.jpeg']);
@@ -79,22 +80,28 @@ export async function medir(arquivo) {
   const giro = meta.orientation && meta.orientation > 1 ? null : GIRO[ex.Orientation] || 0;
   const base = () => (giro === null ? sharp(previa).rotate() : sharp(previa).rotate(giro));
 
-  const { data: g, info } = await base().resize(640, 640, { fit: 'inside' }).greyscale().raw().toBuffer({ resolveWithObject: true });
+  // nitidez: em blocos de 8x8, a energia dos contornos dividida pelo contraste do bloco, nos 4 blocos mais nítidos.
+  // Assim uma foto escura ou com neblina, mas em foco, não parece tremida; e o fundo desfocado não pesa.
+  const { data: g, info } = await base().resize(1024, 1024, { fit: 'inside' }).greyscale().raw().toBuffer({ resolveWithObject: true });
   const W = info.width, H = info.height;
-  // nitidez: variância do Laplaciano, olhando o terço mais nítido da foto (o fundo desfocado não pesa)
   const blocos = [];
-  const B = 4;
+  const B = 8;
   for (let by = 0; by < B; by++) for (let bx = 0; bx < B; bx++) {
-    let s = 0, s2 = 0, n = 0;
+    let s = 0, s2 = 0, gs = 0, gs2 = 0, n = 0;
     for (let y = Math.max(1, (by * H) / B | 0); y < Math.min(H - 1, ((by + 1) * H) / B | 0); y += 1) for (let x = Math.max(1, (bx * W) / B | 0); x < Math.min(W - 1, ((bx + 1) * W) / B | 0); x += 1) {
       const i = y * W + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - W] - g[i + W];
-      s += l; s2 += l * l; n++;
+      s += l; s2 += l * l; gs += g[i]; gs2 += g[i] * g[i]; n++;
     }
-    if (n) blocos.push(s2 / n - (s / n) ** 2);
+    if (!n) continue;
+    const vg = gs2 / n - (gs / n) ** 2;
+    if (vg >= 30) blocos.push((s2 / n - (s / n) ** 2) / (vg + 50));
   }
   blocos.sort((a, b) => b - a);
-  const top = blocos.slice(0, Math.max(1, Math.round(blocos.length / 3)));
-  const nitidez = top.reduce((a, b) => a + b, 0) / top.length;
+  const top = blocos.slice(0, 4);
+  const nitidez = top.length ? top.reduce((a, b) => a + b, 0) / top.length : 0;
+  // rostos e olhos fechados (no rosto principal)
+  let rosto = null;
+  try { const r = await base().resize(1600, 1600, { fit: 'inside' }).removeAlpha().raw().toBuffer({ resolveWithObject: true }); rosto = await olhar(r.data, r.info.width, r.info.height); } catch {}
   // luz
   let soma = 0, alto = 0, baixo = 0;
   for (let i = 0; i < g.length; i++) { soma += g[i]; if (g[i] >= 250) alto++; else if (g[i] <= 6) baixo++; }
@@ -107,7 +114,7 @@ export async function medir(arquivo) {
   const mini = await p480.clone().jpeg({ quality: 72, mozjpeg: true }).toBuffer({ resolveWithObject: true });
   const [cor, pb] = await Promise.all([depois(p480), depois(p480, { pb: true })]);
   const dt = ex.DateTimeOriginal instanceof Date ? ex.DateTimeOriginal.getTime() + (Number(`0.${ex.SubSecTimeOriginal || 0}`) * 1000 || 0) : null;
-  return { nitidez, luz, estourado, escuro, hash: bits, quando: dt, w: mini.info.width, h: mini.info.height, miniatura: mini.data.toString('base64'), depois: cor.toString('base64'), depois_pb: pb.toString('base64') };
+  return { nitidez, rostos: rosto?.rostos ?? null, olhosFechados: !!rosto?.olhosFechados, luz, estourado, escuro, hash: bits, quando: dt, w: mini.info.width, h: mini.info.height, miniatura: mini.data.toString('base64'), depois: cor.toString('base64'), depois_pb: pb.toString('base64') };
 }
 
 const dist = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += a[i] !== b[i]; return n; };
@@ -117,13 +124,15 @@ const rank = (v) => { const s = [...v].sort((a, b) => a - b); return (x) => (s.l
 // Dá as estrelas a partir das medidas: { nome, ...medir() } → { estrelas, motivo, grupo, grupo_n }
 // 5 = top (cerca de 1 em cada 4 boas), 3 = talvez, 1 = último caso (fora de foco, luz ruim, repetida sobrando)
 export function darEstrelas(fotos, opts = {}) {
-  const PCT5 = opts.pct5 ?? 0.25, SEG = opts.segundos ?? 2.5, PARECIDA = opts.parecida ?? 40;
+  const PCT5 = opts.pct5 ?? 0.5, SEG = opts.segundos ?? 2.5, PARECIDA = opts.parecida ?? 40;
   const ok = fotos.filter((f) => !f.erro);
   ok.sort((a, b) => (a.quando != null && b.quando != null ? a.quando - b.quando : 0) || a.ordemNome - b.ordemNome);
   const med = mediana(ok.map((f) => f.nitidez)), rN = rank(ok.map((f) => Math.log1p(f.nitidez)));
   for (const f of ok) {
-    const luzRuim = f.luz < 28 ? 'Muito escura' : f.luz > 232 || f.estourado > 0.3 ? 'Estourada' : '';
-    const tremida = f.nitidez < med * 0.3 ? 'Fora de foco ou tremida' : '';
+    const luzRuim = f.luz < 28 || (f.luz < 45 && f.rostos === 0) ? 'Muito escura ou sem ninguém (foto acidental?)' : f.luz > 232 || f.estourado > 0.3 ? 'Estourada' : '';
+    // muito borrada = 1 estrela; só suspeita (neblina, fundo liso, pouca luz) = no máximo 3, para a equipe conferir
+    const tremida = f.nitidez < med * 0.08 ? 'Fora de foco ou tremida' : '';
+    f.foco = !tremida && f.nitidez < med * 0.3;
     f.ruim = luzRuim || tremida;
     const pLuz = Math.min(1, Math.abs(f.luz - 120) / 120) * 0.5 + f.estourado + f.escuro * 0.3;
     f.nota = rN(Math.log1p(f.nitidez)) * 0.75 + (1 - Math.min(1, pLuz)) * 0.25;
@@ -147,6 +156,9 @@ export function darEstrelas(fotos, opts = {}) {
   const boas = lideres.filter((f) => !f.ruim).sort((a, b) => b.nota - a.nota);
   const n5 = Math.max(1, Math.round(boas.length * PCT5));
   boas.forEach((f, k) => { f.estrelas = k < n5 ? 5 : 3; f.motivo = f.grupo_n > 1 ? `Melhor do grupo de ${f.grupo_n}` : k < n5 ? 'Nítida e com boa luz' : ''; });
+  // olhos fechados: nunca reprova (pode ser proposital), só não dá 5 estrelas sem a equipe conferir
+  for (const f of ok) if (f.foco && !f.ruim) { if (f.estrelas === 5) f.estrelas = 3; f.motivo = 'Pode estar fora de foco: confira' + (f.motivo ? ` · ${f.motivo.toLowerCase()}` : ''); }
+  for (const f of ok) if (f.olhosFechados && !f.ruim) { if (f.estrelas === 5) f.estrelas = 3; f.motivo = 'Olhos fechados ou olhando para baixo: confira' + (f.motivo ? ` · ${f.motivo.toLowerCase()}` : ''); }
   lideres.filter((f) => f.ruim).forEach((f) => { f.estrelas = 1; f.motivo = f.ruim; });
   ok.forEach((f, i) => { f.ordem = i + 1; });
   for (const f of fotos) if (f.erro) { f.estrelas = 3; f.motivo = 'Não consegui abrir: confira no Lightroom'; f.grupo = ++grupo; f.grupo_n = 1; f.ordem = 999999; }
