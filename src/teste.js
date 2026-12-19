@@ -140,6 +140,18 @@ ok(q.get('SELECT link FROM lotes WHERE id=?', lote.id).link === null, 'Só aceit
 await api(`/lotes/${lote.id}/progresso`, { status: 'entregue', link: 'https://drive.google.com/drive/folders/abc' });
 ok((await lucas.get(`/lote/${lote.id}/edicao`)).text.includes('drive.google.com/drive/folders/abc'), 'Depois de entregue, mostra o link da pasta');
 
+// --- 5. Detalhes do evento (câmeras e horário)
+rs = await lucas.post('/novo', { nome: 'Bia e Caio', data_evento: '2026-11-07', local: 'Sítio Bela Vista', pasta: 'D:\\BC' });
+const lb = q.get("SELECT * FROM lotes WHERE nome='Bia e Caio'");
+ok(lb.local === 'Sítio Bela Vista' && rs.loc.startsWith(`/lote/${lb.id}/detalhes`), 'Novo lote guarda o local e abre os detalhes do evento');
+ok((await lucas.post(`/lote/${lb.id}/detalhes`, { nome: 'Bia e Caio', cam0_nome: 'Dan', cam0_relogio: '_A1.ARW', cam0_hora: '99:99' })).loc.includes('erro='), 'Recusa hora do relógio inválida');
+await lucas.post(`/lote/${lb.id}/detalhes`, { nome: 'Bia e Caio', local: 'Sítio Bela Vista', cam0_nome: 'Dan', cam0_relogio: '_A1.ARW', cam0_hora: '15:42:10', cam1_nome: 'Ju', cam1_relogio: 'IMG_1.CR3', cam1_hora: '15:40', obs: '3 câmeras, drone sem relógio', estilo: 'pele natural' });
+const pd = (await lucas.get(`/lote/${lb.id}/detalhes`)).text;
+ok(pd.includes('value="_A1.ARW"') && pd.includes('3 câmeras, drone sem relógio') && pd.includes('Estilo: pele natural'), 'Mostra as câmeras e as observações salvas');
+tr = await api('/trabalho');
+const ab = tr.analisar.find((l) => l.id === lb.id);
+ok(ab && ab.cameras.length === 2 && ab.cameras[0].hora === '15:42:10' && !('detalhes' in ab), 'O computador recebe as câmeras com a foto do relógio');
+
 console.log(fails ? `\n${fails} teste(s) falharam` : '\nTodos os testes passaram ✔');
 server.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 process.exit(fails ? 1 : 0);

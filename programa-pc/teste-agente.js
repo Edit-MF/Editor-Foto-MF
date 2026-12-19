@@ -5,6 +5,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { listarFotos, medir, darEstrelas, maiorPrevia } from './analise.js';
 import { gravar, xmpAtualizado, sidecarDe } from './xmp.js';
+import { segundosDe, atraso, prepararCameras, sincronizar } from './sincronizar.js';
 
 let falhas = 0;
 const ok = (c, m) => { console.log(`${c ? '✓' : '✗ FALHOU'}  ${m}`); if (!c) falhas++; };
@@ -77,5 +78,24 @@ const r3 = xmpAtualizado('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf
 ok(/xmp:Rating="5"/.test(r3.texto) && /crs:Exposure2012/.test(r3.texto) && /<\/rdf:Description>/.test(r3.texto) && r3.editou, 'Em .xmp sem edição, acrescenta a edição e fecha a tag certinho');
 
 fs.rmSync(tmp, { recursive: true, force: true });
+// Horário das câmeras
+ok(segundosDe('15:42:10') === 56530 && segundosDe('9h05') === 32700 && segundosDe('25:00') === null, 'Lê a hora do relógio (15:42:10, 9h05)');
+const T = (h, m, s2 = 0) => new Date(2026, 11, 19, h, m, s2).getTime();
+ok(atraso(T(15, 40, 0), '15:42:10') === 130000 && atraso(T(0, 5), '23:55') === -600000, 'Calcula o atraso da câmera, inclusive perto da meia-noite');
+{
+  const arq = ['D:/C/DAN a73/_A1.ARW', 'D:/C/DAN a73/_A2.ARW', 'D:/C/JU r6/IMG_1.CR3', 'D:/C/JU r6/IMG_2.CR3', 'D:/C/DAN parte 2/_A9.ARW'];
+  const q0 = { 'D:/C/DAN a73/_A1.ARW': T(15, 0), 'D:/C/DAN a73/_A2.ARW': T(16, 0), 'D:/C/JU r6/IMG_1.CR3': T(14, 10), 'D:/C/JU r6/IMG_2.CR3': T(15, 30), 'D:/C/DAN parte 2/_A9.ARW': T(17, 0) };
+  const cams = await prepararCameras([
+    { nome: 'Dan', relogio: '_A1.ARW', hora: '15:00:00', pastas: 'DAN parte 2' },
+    { nome: 'Ju', relogio: 'img_1.cr3', hora: '15:10' },
+    { nome: 'Drone', relogio: 'NAO_EXISTE.JPG', hora: '10:00' },
+  ], arq, async (a) => q0[a]);
+  const fts = arq.map((a) => ({ caminho: a, quando: q0[a] }));
+  const r = sincronizar(fts, cams);
+  const por = Object.fromEntries(fts.map((f) => [path.basename(f.caminho), f]));
+  ok(por['IMG_2.CR3'].quando === T(16, 30) && por['_A2.ARW'].quando === T(16, 0) && por['_A9.ARW'].camera === 'Dan', 'Acerta o horário de cada câmera pela foto do relógio (e nas pastas extras)');
+  ok(/Drone: não achei a foto do relógio/.test(r.join()) && /Ju: 2 fotos, adiantei 1 h/.test(r.join()), 'Avisa a câmera sem foto do relógio e quanto ajustou');
+}
+
 console.log(falhas ? `\n${falhas} teste(s) falharam` : '\nTodos os testes do programa passaram ✔');
 process.exit(falhas ? 1 : 0);

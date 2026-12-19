@@ -9,6 +9,7 @@ import { listarFotos, medir, darEstrelas, RAW } from './analise.js';
 import { gravar } from './xmp.js';
 import sharp from 'sharp';
 import { acharRawTherapee, revelarLista, pastaSaida, nomeFinal } from './revelar.js';
+import { prepararCameras, sincronizar } from './sincronizar.js';
 import * as drive from './drive.js';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
@@ -50,13 +51,22 @@ async function analisar(lote) {
     feitas++;
     if (Date.now() - ultimo > 4000 || feitas === fotos.length) { ultimo = Date.now(); await api(`/lotes/${lote.id}/progresso`, { status: 'analisando', total: fotos.length, analisadas: feitas }).catch(() => {}); log(`   ${feitas}/${fotos.length}`); }
   });
+  // várias câmeras: acerta o horário de cada uma pela foto do relógio, para a ordem do dia ficar certa
+  let sinc = '';
+  if (lote.cameras?.length) {
+    const porCaminho = new Map(fotos.map((f) => [f.caminho, f.quando]));
+    const cams = await prepararCameras(lote.cameras, arquivos, async (a) => porCaminho.get(a) ?? null);
+    const r = sincronizar(fotos, cams);
+    sinc = 'Horário das câmeras: ' + r.join(' · ') + '.';
+    log(`🕒 ${lote.nome}: ${r.join(' · ')}`);
+  }
   darEstrelas(fotos);
   for (let i = 0; i < fotos.length; i += 30) {
     await api(`/lotes/${lote.id}/fotos`, { fotos: fotos.slice(i, i + 30).map((f) => ({ arquivo: f.nome, ordem: f.ordem, estrelas: f.estrelas, motivo: f.motivo, grupo: f.grupo, grupo_n: f.grupo_n,
       nitidez: f.nitidez != null ? Math.round(f.nitidez) : null, luz: f.luz != null ? Math.round(f.luz) : null, tirada_em: f.quando ? new Date(f.quando).toISOString() : null, w: f.w, h: f.h, miniatura: f.miniatura, depois: f.depois, depois_pb: f.depois_pb })) });
   }
   const c = (n) => fotos.filter((f) => f.estrelas === n).length;
-  await api(`/lotes/${lote.id}/progresso`, { status: 'selecao', total: fotos.length, analisadas: fotos.length, msg: '' });
+  await api(`/lotes/${lote.id}/progresso`, { status: 'selecao', total: fotos.length, analisadas: fotos.length, msg: sinc });
   log(`✅ ${lote.nome}: ${c(5)} com 5 estrelas, ${c(3)} com 3, ${c(1)} com 1. Esperando a aprovação no site.`);
 }
 

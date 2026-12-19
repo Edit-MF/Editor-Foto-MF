@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS fotos(id INTEGER PRIMARY KEY, lote_id INTEGER NOT NUL
   exp REAL DEFAULT 0, temp INTEGER DEFAULT 0, pb INTEGER, editou_por TEXT, UNIQUE(lote_id, arquivo));
 CREATE INDEX IF NOT EXISTS fotos_lote ON fotos(lote_id, ordem);`);
 // colunas novas: a edição de verdade (JPG revelado), limpeza e o link da entrega no drive
-for (const [t, c] of [['fotos', 'final TEXT'], ['fotos', 'limpar INTEGER DEFAULT 1'], ['fotos', "limpezas TEXT DEFAULT ''"], ['lotes', 'link TEXT'], ['lotes', 'entregue_at TEXT'], ['lotes', 'aprovado_por TEXT']]) {
+for (const [t, c] of [['fotos', 'final TEXT'], ['fotos', 'limpar INTEGER DEFAULT 1'], ['fotos', "limpezas TEXT DEFAULT ''"], ['lotes', 'link TEXT'], ['lotes', 'entregue_at TEXT'], ['lotes', 'aprovado_por TEXT'], ['lotes', 'local TEXT'], ['lotes', "detalhes TEXT DEFAULT '{}'"]]) {
   try { q.exec(`ALTER TABLE ${t} ADD COLUMN ${c}`); } catch {}
 }
 
@@ -46,6 +46,14 @@ export const iniciaisDe = (nome) => {
 };
 // Pasta do casal no drive: "19.12.2026_Luiza e Pedro"
 export const nomePasta = (l) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(l.data_evento || ''); return (m ? `${m[3]}.${m[2]}.${m[1]}_` : '') + String(l.nome || '').replace(/[\\/:*?"<>|]/g, '').trim(); };
+// Detalhes do evento: câmeras (com a foto do relógio para sincronizar o horário), observações e estilo
+const MAX_CAM = 6;
+export const detalhesDe = (l) => {
+  let d = {}; try { d = JSON.parse(l.detalhes || '{}') || {}; } catch {}
+  const cameras = (Array.isArray(d.cameras) ? d.cameras : []).slice(0, MAX_CAM).map((c) => ({ nome: String(c.nome || ''), relogio: String(c.relogio || ''), hora: String(c.hora || ''), pastas: String(c.pastas || '') }));
+  return { cameras, obs: String(d.obs || ''), estilo: String(d.estilo || '') };
+};
+const horaOk = (h) => /^\s*([01]?\d|2[0-3])\s*[:h]\s*[0-5]\d(\s*:\s*[0-5]\d)?\s*$/i.test(h);
 const contagem = (lid) => {
   const r = q.get('SELECT COUNT(*) n, SUM(estrelas=5) c5, SUM(estrelas=3) c3, SUM(estrelas=1) c1, SUM(grupo_n>1) rep FROM fotos WHERE lote_id=?', lid) || {};
   return { n: r.n || 0, 5: r.c5 || 0, 3: r.c3 || 0, 1: r.c1 || 0, rep: r.rep || 0 };
@@ -87,7 +95,8 @@ function passos(l, atual) {
 const topo = (l, titulo) => {
   const p = prazos(l);
   return html`<p class="sub" style="margin:0 0 8px"><a href="/">← Todos os lotes</a></p>
-<div class="ed-topo"><div><div class="eyebrow">${l.nome}${p ? ` · Prévia até ${dmy(p.previa)} · Completa até ${dmy(p.completa)}` : ''}</div><h1>${titulo}</h1></div>${pill(l.status)}</div>
+<div class="ed-topo"><div><div class="eyebrow">${l.nome}${l.local ? ` · ${l.local}` : ''}${p ? ` · Prévia até ${dmy(p.previa)} · Completa até ${dmy(p.completa)}` : ''}</div><h1>${titulo}</h1></div><div class="row" style="gap:8px">${pill(l.status)}<a class="btn o xs" href="/lote/${l.id}/detalhes">Detalhes do evento</a></div></div>
+${(() => { const d = detalhesDe(l); const t = [d.cameras.length ? `${d.cameras.length} câmera${d.cameras.length > 1 ? 's' : ''}: ${d.cameras.map((c) => c.nome || c.relogio).join(', ')}` : '', d.estilo ? 'Estilo: ' + d.estilo : '', d.obs].filter(Boolean); return t.length ? html`<div class="ed-det sub">${t.map((x) => html`<div>${x}</div>`)}</div>` : ''; })()}
 ${l.msg ? html`<div class="alert${l.status === 'erro' ? ' erro' : ''}">${l.msg}</div>` : ''}`;
 };
 
@@ -106,8 +115,9 @@ router.get('/', (req, res) => {
 <form method="post" action="/novo">
 <label class="fl" for="ed-nome">Nome do casal</label><input id="ed-nome" name="nome" required maxlength="80" placeholder="Ana &amp; Pedro" style="margin-bottom:14px">
 <label class="fl" for="ed-data">Data do casamento</label><input id="ed-data" name="data_evento" type="date" style="margin-bottom:14px">
+<label class="fl" for="ed-local">Local</label><input id="ed-local" name="local" maxlength="120" placeholder="Igreja, sítio, cidade" style="margin-bottom:14px">
 <label class="fl" for="ed-pasta">Pasta das fotos no computador</label><input id="ed-pasta" name="pasta" required maxlength="300" placeholder="D:\\Casamentos 2026\\Ana e Pedro\\RAW" style="margin-bottom:6px">
-<p class="sub" style="font-size:12px;margin:0 0 16px">Copie o endereço da pasta no Explorador de Arquivos (clique na barra de endereço e copie).</p>
+<p class="sub" style="font-size:12px;margin:0 0 16px">Copie o endereço da pasta no Explorador de Arquivos (clique na barra de endereço e copie). Se o evento teve mais de uma câmera, use a pasta que tem todas elas. Depois de criar, abra <b>Detalhes do evento</b> para informar as câmeras.</p>
 <button class="btn">Começar →</button></form></div>
 <div class="card ed-pc"><h2>Computador</h2>
 <p style="margin:0 0 10px">${online ? raw('<span class="pill p-ok">Conectado</span>') : raw('<span class="pill p-bad">Desligado</span>')} ${ag ? html`<small class="sub">visto ${dmyHm(new Date(Number(ag)).toISOString())}</small>` : ''}</p>
@@ -126,8 +136,9 @@ router.post('/novo', (req, res) => {
   const nome = String(req.body.nome || '').trim().slice(0, 80), pasta = String(req.body.pasta || '').trim().slice(0, 300);
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.body.data_evento || '') ? req.body.data_evento : null;
   if (!nome || !pasta) return back(res, '/', '', 'Preencha o nome do casal e a pasta.');
-  const r = q.run('INSERT INTO lotes(nome, iniciais, data_evento, pasta, criado_por) VALUES(?,?,?,?,?)', nome, iniciaisDe(nome), data, pasta, req.user.nome);
-  back(res, `/lote/${r.lastInsertRowid}`, 'Lote criado. O computador começa a selecionar assim que estiver ligado.');
+  const local = String(req.body.local || '').trim().slice(0, 120) || null;
+  const r = q.run('INSERT INTO lotes(nome, iniciais, data_evento, pasta, criado_por, local) VALUES(?,?,?,?,?,?)', nome, iniciaisDe(nome), data, pasta, req.user.nome, local);
+  back(res, `/lote/${r.lastInsertRowid}/detalhes`, 'Lote criado. Conte os detalhes do evento (câmeras, horário, observações) antes do computador começar.');
 });
 
 router.post('/chave', (req, res) => {
@@ -135,6 +146,63 @@ router.post('/chave', (req, res) => {
   const k = 'mfed_' + crypto.randomBytes(24).toString('base64url');
   q.run("INSERT INTO meta(k,v) VALUES('pc_chave_hash',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", sha(k));
   res.redirect('/?chave=' + encodeURIComponent(k));
+});
+
+// ---------- Detalhes do evento ----------
+router.get('/lote/:id/detalhes', (req, res, next) => {
+  const l = loteOu404(req); if (!l) return next();
+  const d = detalhesDe(l), cams = [...d.cameras];
+  while (cams.length < Math.min(MAX_CAM, Math.max(3, d.cameras.length + 1))) cams.push({ nome: '', relogio: '', hora: '', pastas: '' });
+  const comecou = !['aguardando'].includes(l.status), refaz = ['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.status);
+  res.send(layout(req, 'lotes', l.nome, html`
+${topo(l, raw('Detalhes <em>do evento.</em>'))}
+<form method="post" action="/lote/${l.id}/detalhes">
+<div class="card"><h2>Evento</h2>
+<div class="ed-2"><div><label class="fl" for="dn">Nome do casal</label><input id="dn" name="nome" required maxlength="80" value="${l.nome}"></div>
+<div><label class="fl" for="dd">Data</label><input id="dd" name="data_evento" type="date" value="${l.data_evento || ''}"></div></div>
+<label class="fl" for="dl" style="margin-top:12px">Local</label><input id="dl" name="local" maxlength="120" value="${l.local || ''}" placeholder="Igreja, sítio, cidade">
+</div>
+<div class="card" style="margin-top:18px"><h2>Câmeras <em>e horário</em></h2>
+<p class="sub" style="font-size:13px;margin:0 0 14px">Cada câmera grava o próprio horário, e quase nunca elas estão iguais. Para cada câmera, diga o nome do arquivo da <b>foto do relógio</b> (a foto de um relógio ou celular tirada com aquela câmera) e a <b>hora que aparece no relógio</b> nessa foto. O computador acerta o horário de todas as fotos daquela câmera (as que estão na mesma pasta da foto do relógio) e coloca as fotos das câmeras na ordem certa do dia.</p>
+<div class="ed-cams">${cams.map((c, i) => html`<fieldset class="ed-cam"><legend>Câmera ${i + 1}</legend>
+<div class="ed-2"><div><label class="fl" for="c${i}n">Nome</label><input id="c${i}n" name="cam${i}_nome" maxlength="60" value="${c.nome}" placeholder="${i === 0 ? 'Sony A7 III do Dan' : i === 1 ? 'Canon R6 da Ju' : 'Drone'}"></div>
+<div><label class="fl" for="c${i}h">Hora no relógio</label><input id="c${i}h" name="cam${i}_hora" maxlength="8" value="${c.hora}" placeholder="${i === 0 ? '15:42:10' : ''}" inputmode="numeric"></div></div>
+<label class="fl" for="c${i}r" style="margin-top:10px">Foto do relógio (nome do arquivo)</label><input id="c${i}r" name="cam${i}_relogio" maxlength="200" value="${c.relogio}" placeholder="${i === 0 ? '_A734711.ARW' : ''}">
+<details${c.pastas ? raw(' open') : ''}><summary class="sub" style="font-size:12px;margin-top:8px;cursor:pointer">Fotos desta câmera em mais de uma pasta?</summary>
+<label class="fl" for="c${i}p" style="margin-top:6px">Outras pastas desta câmera (uma por linha)</label><textarea id="c${i}p" name="cam${i}_pastas" rows="2" maxlength="600" placeholder="DAN a73 - part 02">${c.pastas}</textarea></details>
+</fieldset>`)}</div>
+${comecou ? html`<p class="sub" style="font-size:12px;margin:10px 0 0">A seleção já foi feita. Se mudar as câmeras, clique em <b>Salvar e refazer a seleção</b> para o computador reordenar as fotos (as estrelas que você mudou continuam).</p>` : ''}
+</div>
+<div class="card" style="margin-top:18px"><h2>Observações</h2>
+<label class="fl" for="de">Estilo deste evento</label><textarea id="de" name="estilo" rows="2" maxlength="600" placeholder="Ex.: igreja com luz amarela forte, noiva pediu pele natural, mais P&amp;B na festa">${d.estilo}</textarea>
+<label class="fl" for="do" style="margin-top:12px">Tudo o que a equipe precisa saber</label><textarea id="do" name="obs" rows="5" maxlength="3000" placeholder="Ex.: 3 câmeras (Dan, Ju e drone). Cerimonialista de vestido azul aparece muito. Foto com os avós é prioridade.">${d.obs}</textarea>
+</div>
+<div class="row" style="gap:10px;margin-top:18px;flex-wrap:wrap"><button class="btn">Salvar</button>
+${refaz ? html`<button class="btn o" name="refazer" value="1">Salvar e refazer a seleção</button>` : ''}
+<a class="btn o" href="/lote/${l.id}">Voltar ao lote</a></div>
+</form>${raw(CSS)}${raw(JS)}`));
+});
+
+router.post('/lote/:id/detalhes', (req, res, next) => {
+  const l = loteOu404(req); if (!l) return next();
+  const b = req.body, txt = (v, n) => String(v || '').trim().slice(0, n);
+  const cameras = [];
+  for (let i = 0; i < MAX_CAM; i++) {
+    const c = { nome: txt(b[`cam${i}_nome`], 60), relogio: txt(b[`cam${i}_relogio`], 200).replace(/^["']|["']$/g, ''), hora: txt(b[`cam${i}_hora`], 8), pastas: txt(b[`cam${i}_pastas`], 600) };
+    if (!c.nome && !c.relogio && !c.hora && !c.pastas) continue;
+    if (c.hora && !horaOk(c.hora)) return back(res, `/lote/${l.id}/detalhes`, '', `Câmera ${i + 1}: escreva a hora assim: 15:42:10.`);
+    if (!!c.relogio !== !!c.hora) return back(res, `/lote/${l.id}/detalhes`, '', `Câmera ${i + 1}: preencha a foto do relógio e a hora que aparece nela.`);
+    cameras.push(c);
+  }
+  const nome = txt(b.nome, 80) || l.nome;
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(b.data_evento || '') ? b.data_evento : l.data_evento;
+  const det = JSON.stringify({ cameras, obs: txt(b.obs, 3000), estilo: txt(b.estilo, 600) });
+  q.run('UPDATE lotes SET nome=?, iniciais=?, data_evento=?, local=?, detalhes=? WHERE id=?', nome, nome === l.nome ? l.iniciais : iniciaisDe(nome), data, txt(b.local, 120) || null, det, l.id);
+  if (b.refazer === '1' && ['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.status)) {
+    q.run("UPDATE lotes SET status='aguardando', total=0, analisadas=0, msg='' WHERE id=?", l.id);
+    return back(res, `/lote/${l.id}`, 'Salvo. O computador vai refazer a seleção com o horário das câmeras acertado.');
+  }
+  back(res, `/lote/${l.id}/detalhes`, 'Detalhes salvos.');
 });
 
 // ---------- 1. Seleção ----------
@@ -288,7 +356,8 @@ const loteDe = (req, res) => { const l = q.get('SELECT * FROM lotes WHERE id=?',
 
 // O que o computador tem para fazer: lotes para selecionar e lotes enviados para gravar no Lightroom
 api.get('/trabalho', (_req, res) => {
-  const analisar = q.all("SELECT id, nome, iniciais, pasta, data_evento FROM lotes WHERE status IN ('aguardando','analisando') ORDER BY id");
+  const analisar = q.all("SELECT id, nome, iniciais, pasta, data_evento, detalhes FROM lotes WHERE status IN ('aguardando','analisando') ORDER BY id")
+    .map(({ detalhes, ...l }) => ({ ...l, cameras: detalhesDe({ detalhes }).cameras }));
   const lote = (l) => ({
     id: l.id, nome: l.nome, iniciais: l.iniciais, pasta: l.pasta, etapa: l.etapa, incluir3: l.incluir3, estilo: l.estilo, data_evento: l.data_evento, pasta_drive: nomePasta(l),
     fotos: q.all('SELECT arquivo, estrelas, ordem, exp, temp, pb, limpar FROM fotos WHERE lote_id=? ORDER BY ordem', l.id),
@@ -355,6 +424,7 @@ api.post('/lotes/:id/finais', (req, res) => {
 
 // ---------- visual ----------
 const CSS = `<style>
+.ed-det{margin:-6px 0 14px;font-size:13px;display:grid;gap:2px;white-space:pre-line}.ed-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.ed-cams{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}.ed-cam{border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:0}.ed-cam legend{font-weight:700;padding:0 6px}textarea{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--txt);font:15px Montserrat,sans-serif;resize:vertical}
 .ed-wrap{display:flex;flex-wrap:wrap;gap:18px;margin-top:18px}.ed-novo{flex:999 1 420px}.ed-pc{flex:1 1 260px;align-self:flex-start}
 .ed-como{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:22px 0 4px;max-width:640px}
 .ed-como div{border:1px solid var(--line);border-radius:16px;padding:12px 14px;font-weight:600;font-size:14px;background:color-mix(in srgb,var(--card) 70%,transparent)}
