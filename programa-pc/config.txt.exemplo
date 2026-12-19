@@ -5,3 +5,5 @@ PORTAL=
 CHAVE=
 # Quantas fotos analisar ao mesmo tempo (deixe vazio para o programa escolher)
 SIMULTANEAS=
+# Onde está o rawtherapee-cli.exe (deixe vazio para o programa procurar sozinho)
+RAWTHERAPEE=

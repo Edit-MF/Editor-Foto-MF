@@ -7,13 +7,16 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { listarFotos, medir, darEstrelas, RAW } from './analise.js';
 import { gravar } from './xmp.js';
+import sharp from 'sharp';
+import { acharRawTherapee, revelarLista, pastaSaida, nomeFinal } from './revelar.js';
+import * as drive from './drive.js';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const lerConfig = () => {
   const f = path.join(aqui, 'config.txt');
   if (!fs.existsSync(f)) { console.log('\n⚠ Falta o arquivo config.txt. Copie config.txt.exemplo, renomeie para config.txt e cole a chave do site.\n'); process.exit(1); }
   const c = Object.fromEntries(fs.readFileSync(f, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')).trim().toUpperCase(), l.slice(l.indexOf('=') + 1).trim()]));
-  return { portal: (c.PORTAL || '').replace(/\/+$/, ''), chave: c.CHAVE || '', simultaneas: Math.max(1, Math.min(8, Number(c.SIMULTANEAS) || Math.max(1, os.cpus().length - 1))) };
+  return { portal: (c.PORTAL || '').replace(/\/+$/, ''), chave: c.CHAVE || '', simultaneas: Math.max(1, Math.min(8, Number(c.SIMULTANEAS) || Math.max(1, os.cpus().length - 1))), rawtherapee: c.RAWTHERAPEE || '' };
 };
 const CFG = lerConfig();
 const hora = () => new Date().toLocaleTimeString('pt-BR');
@@ -62,15 +65,51 @@ async function gravarLote(lote) {
   if (!fs.existsSync(lote.pasta)) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: `Não encontrei a pasta ${lote.pasta} neste computador.` });
   const porNome = new Map((await listarFotos(lote.pasta)).map((a) => [path.relative(lote.pasta, a).replace(/[\\/]/g, '›'), a]));
   let estrelas = 0, editadas = 0, jpg = 0, faltam = 0;
-  for (const f of lote.fotos) {
+  const revelar = [];
+  for (const f of [...lote.fotos].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))) {
     const arq = porNome.get(f.arquivo);
     if (!arq) { faltam++; continue; }
     if (!RAW.has(path.extname(arq).toLowerCase())) { jpg++; continue; }
     const editar = f.estrelas === 5 || (lote.incluir3 && f.estrelas === 3);
+    if (editar) revelar.push({ arquivo: arq, nome: f.arquivo, limpar: f.limpar !== 0, exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
     const r = await gravar(arq, f.estrelas, editar, { exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
     estrelas++; if (r.editou) editadas++;
   }
   const pre = lote.iniciais || 'MF', previa = lote.etapa !== 'completa';
+  // Revela os JPG finais sozinho com o RawTherapee, se estiver instalado
+  const cli = acharRawTherapee(CFG.rawtherapee);
+  if (cli && revelar.length) {
+    const etapa = previa ? 'previa' : 'completa', saida = pastaSaida(lote.pasta, etapa);
+    const prog = (msg, k, t) => api(`/lotes/${lote.id}/progresso`, { status: 'aprovado', total: t, analisadas: k, msg }).catch(() => {});
+    // apaga só os JPG que este programa gerou antes (L&P1.jpg…), para a pasta ficar igual à seleção de agora
+    if (fs.existsSync(saida)) { const re = new RegExp(`^${pre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${previa ? '' : '-'}\\d+\\.jpg$`, 'i'); for (const n of fs.readdirSync(saida)) if (re.test(n)) fs.rmSync(path.join(saida, n)); }
+    log(`🎞 ${lote.nome}: revelando ${revelar.length} fotos em ${saida}`);
+    const { feitos, erros } = await revelarLista(cli, revelar, { iniciais: pre, etapa, saida, simultaneas: Math.max(1, Math.min(3, Math.floor(os.cpus().length / 4))),
+      aoAvancar: (k, t) => prog(`Editando: ${k} de ${t}`, k, t) });
+    // limpeza: lixeira, tripé, fita zebrada… (pode ser desligada foto por foto no site)
+    let limpas = 0, semLimpeza = '';
+    let limpeza = null;
+    try { limpeza = await import('./limpeza.js'); } catch (e) { semLimpeza = ' · limpeza indisponível: ' + e.message; }
+    for (const [k, f] of feitos.entries()) {
+      f.limpezas = '';
+      if (!limpeza || !f.limpar) continue;
+      await prog(`Limpando: ${k + 1} de ${feitos.length}`, k + 1, feitos.length);
+      try {
+        const sug = await limpeza.sugerir(f.jpg);
+        if (sug.length) { await limpeza.limpar(f.jpg, f.jpg, sug); f.limpezas = 'Tirei: ' + [...new Set(sug.map((x) => x.nome))].join(', '); limpas++; }
+      } catch (e) { log('⚠ limpeza de', path.basename(f.jpg), e.message); if (!semLimpeza) semLimpeza = ' · limpeza falhou em algumas fotos: ' + e.message; }
+    }
+    // manda a miniatura do JPG final para a revisão no site
+    for (let i = 0; i < feitos.length; i += 10) {
+      const lote10 = await Promise.all(feitos.slice(i, i + 10).map(async (f) => ({ arquivo: f.nome, limpezas: f.limpezas,
+        final: (await sharp(f.jpg).resize(1200, 1200, { fit: 'inside' }).jpeg({ quality: 80 }).toBuffer()).toString('base64') })));
+      await api(`/lotes/${lote.id}/finais`, { fotos: lote10 });
+    }
+    const msg = `${feitos.length} fotos editadas${limpas ? `, ${limpas} com limpeza` : ''}. Revise abaixo e aprove para enviar ao drive. Os JPG estão em ${saida}.` + (erros.length ? ` · ${erros.length} foto(s) não revelaram: ${erros.slice(0, 3).map((e) => path.basename(e.arquivo)).join(', ')}.` : '') + semLimpeza;
+    await api(`/lotes/${lote.id}/progresso`, { status: 'revisao', total: feitos.length, analisadas: feitos.length, msg });
+    return log(`✅ ${lote.nome}: ${msg}`);
+  }
+  if (!cli) log('⚠ Não achei o RawTherapee: gravei só os .xmp para o Lightroom. Instale o RawTherapee para o programa editar sozinho.');
   const msg = `Estrelas gravadas em ${estrelas} fotos e edição Monte Filmes em ${editadas}. No Lightroom: selecione as fotos da pasta e use Metadados › Ler metadados dos arquivos. `
     + `Ao exportar ${previa ? 'a prévia (filtro 5 estrelas), salve na pasta "Prévia" com nomes ' + pre + '1, ' + pre + '2…' : 'a entrega completa, salve na pasta "Fotos" com nomes ' + pre + '-1, ' + pre + '-2…'}`
     + (jpg ? ` · ${jpg} foto(s) JPG não recebem estrelas automáticas.` : '') + (faltam ? ` · ${faltam} foto(s) não estavam mais na pasta.` : '');
@@ -78,11 +117,28 @@ async function gravarLote(lote) {
   log(`✅ ${lote.nome}: ${msg}`);
 }
 
+// Envia ao Google Drive os JPG aprovados: "19.12.2026_Luiza e Pedro/Prévia"
+async function entregarLote(lote) {
+  const previa = lote.etapa !== 'completa', saida = pastaSaida(lote.pasta, previa ? 'previa' : 'completa'), pre = lote.iniciais || 'MF';
+  if (!fs.existsSync(saida)) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: `Não achei a pasta ${saida}. Mande editar de novo.` });
+  const num = (n) => Number(/(\d+)\.jpg$/i.exec(n)?.[1] || 0);
+  const re = new RegExp(`^${pre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${previa ? '' : '-'}\\d+\\.jpg$`, 'i');
+  const arquivos = fs.readdirSync(saida).filter((n) => re.test(n)).sort((a, b) => num(a) - num(b)).map((n) => path.join(saida, n));
+  if (!arquivos.length) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: 'Não há JPG editados para enviar. Mande editar de novo.' });
+  log(`☁ ${lote.nome}: enviando ${arquivos.length} fotos para ${lote.pasta_drive}/${previa ? 'Prévia' : 'Fotos'}`);
+  const r = await drive.entregar({ nomePasta: lote.pasta_drive, subpasta: previa ? 'Prévia' : 'Fotos', arquivos,
+    aoAvancar: (k, t) => api(`/lotes/${lote.id}/progresso`, { status: 'entregar', total: t, analisadas: k, msg: `Enviando: ${k} de ${t}` }).catch(() => {}) });
+  const msg = `${arquivos.length} fotos no drive, na pasta ${lote.pasta_drive}/${previa ? 'Prévia' : 'Fotos'}.`;
+  await api(`/lotes/${lote.id}/progresso`, { status: 'entregue', total: arquivos.length, analisadas: arquivos.length, msg, link: r.link });
+  log(`✅ ${lote.nome}: ${msg} ${r.link}`);
+}
+
 let ocupado = false;
 async function ciclo() {
   if (ocupado) return; ocupado = true;
   try {
-    const { analisar: a = [], gravar: g = [] } = await api('/trabalho');
+    const { analisar: a = [], gravar: g = [], entregar: e = [] } = await api('/trabalho');
+    for (const l of e) await entregarLote(l).catch((err) => api(`/lotes/${l.id}/progresso`, { status: 'revisao', msg: 'Não consegui enviar ao drive: ' + err.message + ' Depois de resolver, clique de novo em Aprovar e enviar.' }).catch(() => {}));
     for (const l of g) await gravarLote(l).catch((e) => api(`/lotes/${l.id}/progresso`, { status: 'erro', msg: 'Erro ao gravar: ' + e.message }).catch(() => {}));
     for (const l of a) await analisar(l).catch((e) => api(`/lotes/${l.id}/progresso`, { status: 'erro', msg: 'Erro na análise: ' + e.message }).catch(() => {}));
   } catch (e) { log('⚠', e.message); } finally { ocupado = false; }

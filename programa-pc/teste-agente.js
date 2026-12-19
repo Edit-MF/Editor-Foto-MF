@@ -25,7 +25,7 @@ const cena = async (semente, { blur = 0, luz = 1 } = {}) => {
 const rawFalso = async (jpg) => Buffer.concat([Buffer.from('FAKERAW\0'), Buffer.alloc(5000, 7), await sharp(jpg).resize(160).jpeg().toBuffer(), Buffer.alloc(3000, 1), jpg, Buffer.alloc(2000, 3)]);
 
 const fotos = [
-  ['IMG_001.CR3', await cena(1)], ['IMG_002.CR3', await cena(1, { blur: 0.6 })], ['IMG_003.CR3', await cena(1, { blur: 2 })], // rajada de 3
+  ['IMG_001.CR3', await cena(1)], ['IMG_002.CR3', await cena(1, { blur: 0.35 })], ['IMG_003.CR3', await cena(1, { blur: 2 })], // rajada de 3
   ['IMG_004.CR3', await cena(5)], ['IMG_005.CR3', await cena(9, { blur: 12 })], // tremida
   ['IMG_006.CR3', await cena(13, { luz: 0.12 })], // muito escura
   ['IMG_007.CR3', await cena(17)], ['IMG_008.CR3', await cena(21)], ['IMG_009.JPG', await cena(25)],
