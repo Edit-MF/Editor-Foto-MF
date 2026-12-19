@@ -23,6 +23,15 @@ No Lightroom
   "Ler metadados dos arquivos". As estrelas e a edição aparecem.
 - Filtre por 5 estrelas (e 3, se você marcou) e exporte.
 
+Revelar os JPG sozinho (sem Lightroom)
+- Instale o RawTherapee (gratuito): https://rawtherapee.com/downloads
+- Quando a equipe aprova o lote, o programa revela as fotos escolhidas no
+  estilo Monte Filmes e grava os JPG em <pasta do lote>\Entrega\Prévia
+  (4000 px, nomes N&F1, N&F2...) ou Entrega\Fotos (4500 px, N&F-1...).
+- Teste numa pasta, sem o site:
+  node testar-pasta.js "D:\pasta\das\fotos" --iniciais "N&F"
+  Ele gera os JPG e um relatorio.html com as estrelas e o antes e depois.
+
 Segurança
 - O programa só lê as fotos e cria arquivos .xmp. Se já existia um .xmp,
   ele guarda uma cópia com o final ".antes-da-selecao".

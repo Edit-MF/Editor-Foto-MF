@@ -7,13 +7,14 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { listarFotos, medir, darEstrelas, RAW } from './analise.js';
 import { gravar } from './xmp.js';
+import { acharRawTherapee, revelarLista, pastaSaida } from './revelar.js';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const lerConfig = () => {
   const f = path.join(aqui, 'config.txt');
   if (!fs.existsSync(f)) { console.log('\n⚠ Falta o arquivo config.txt. Copie config.txt.exemplo, renomeie para config.txt e cole a chave do site.\n'); process.exit(1); }
   const c = Object.fromEntries(fs.readFileSync(f, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')).trim().toUpperCase(), l.slice(l.indexOf('=') + 1).trim()]));
-  return { portal: (c.PORTAL || '').replace(/\/+$/, ''), chave: c.CHAVE || '', simultaneas: Math.max(1, Math.min(8, Number(c.SIMULTANEAS) || Math.max(1, os.cpus().length - 1))) };
+  return { portal: (c.PORTAL || '').replace(/\/+$/, ''), chave: c.CHAVE || '', simultaneas: Math.max(1, Math.min(8, Number(c.SIMULTANEAS) || Math.max(1, os.cpus().length - 1))), rawtherapee: c.RAWTHERAPEE || '' };
 };
 const CFG = lerConfig();
 const hora = () => new Date().toLocaleTimeString('pt-BR');
@@ -62,15 +63,28 @@ async function gravarLote(lote) {
   if (!fs.existsSync(lote.pasta)) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: `Não encontrei a pasta ${lote.pasta} neste computador.` });
   const porNome = new Map((await listarFotos(lote.pasta)).map((a) => [path.relative(lote.pasta, a).replace(/[\\/]/g, '›'), a]));
   let estrelas = 0, editadas = 0, jpg = 0, faltam = 0;
-  for (const f of lote.fotos) {
+  const revelar = [];
+  for (const f of [...lote.fotos].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))) {
     const arq = porNome.get(f.arquivo);
     if (!arq) { faltam++; continue; }
     if (!RAW.has(path.extname(arq).toLowerCase())) { jpg++; continue; }
     const editar = f.estrelas === 5 || (lote.incluir3 && f.estrelas === 3);
+    if (editar) revelar.push({ arquivo: arq, exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
     const r = await gravar(arq, f.estrelas, editar, { exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
     estrelas++; if (r.editou) editadas++;
   }
   const pre = lote.iniciais || 'MF', previa = lote.etapa !== 'completa';
+  // Revela os JPG finais sozinho com o RawTherapee, se estiver instalado
+  const cli = acharRawTherapee(CFG.rawtherapee);
+  if (cli && revelar.length) {
+    const etapa = previa ? 'previa' : 'completa', saida = pastaSaida(lote.pasta, etapa);
+    log(`🎞 ${lote.nome}: revelando ${revelar.length} fotos em ${saida}`);
+    const { feitos, erros } = await revelarLista(cli, revelar, { iniciais: pre, etapa, saida, simultaneas: Math.max(1, Math.min(3, Math.floor(os.cpus().length / 4))),
+      aoAvancar: (k, t) => api(`/lotes/${lote.id}/progresso`, { status: 'gravando', total: t, analisadas: k, msg: `Revelando os JPG: ${k} de ${t}` }).catch(() => {}) });
+    const msg = `${feitos.length} JPG prontos na pasta ${saida}, com nomes ${pre}${previa ? '' : '-'}1, ${pre}${previa ? '' : '-'}2… e estilo Monte Filmes.` + (erros.length ? ` · ${erros.length} foto(s) não revelaram: ${erros.slice(0, 3).map((e) => path.basename(e.arquivo)).join(', ')}.` : '') + ` Estrelas também gravadas em ${estrelas} fotos para o Lightroom.`;
+    await api(`/lotes/${lote.id}/progresso`, { status: 'pronto', msg });
+    return log(`✅ ${lote.nome}: ${msg}`);
+  }
   const msg = `Estrelas gravadas em ${estrelas} fotos e edição Monte Filmes em ${editadas}. No Lightroom: selecione as fotos da pasta e use Metadados › Ler metadados dos arquivos. `
     + `Ao exportar ${previa ? 'a prévia (filtro 5 estrelas), salve na pasta "Prévia" com nomes ' + pre + '1, ' + pre + '2…' : 'a entrega completa, salve na pasta "Fotos" com nomes ' + pre + '-1, ' + pre + '-2…'}`
     + (jpg ? ` · ${jpg} foto(s) JPG não recebem estrelas automáticas.` : '') + (faltam ? ` · ${faltam} foto(s) não estavam mais na pasta.` : '');

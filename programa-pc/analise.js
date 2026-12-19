@@ -48,15 +48,21 @@ function fimJpeg(buf, ini) {
   }
   return -1;
 }
-// A maior prévia JPEG guardada dentro do arquivo RAW (toda câmera grava uma para mostrar no visor)
-export function maiorPrevia(buf) {
-  let melhor = null;
+// As prévias JPEG guardadas dentro do arquivo RAW (toda câmera grava uma para mostrar no visor), da maior para a menor
+export function previas(buf) {
+  const achadas = [];
   for (let i = buf.indexOf(0xff); i >= 0 && i < buf.length - 3; i = buf.indexOf(0xff, i + 1)) {
     if (buf[i + 1] !== 0xd8 || buf[i + 2] !== 0xff) continue;
     const f = fimJpeg(buf, i);
-    if (f > i && (!melhor || f - i > melhor[1] - melhor[0])) { melhor = [i, f]; if (f - i > 300_000) i = f - 1; }
+    if (f > i) { achadas.push([i, f]); if (f - i > 300_000) i = f - 1; }
   }
-  return melhor ? buf.subarray(melhor[0], melhor[1]) : null;
+  return achadas.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0])).map(([a, b]) => buf.subarray(a, b));
+}
+export const maiorPrevia = (buf) => previas(buf)[0] || null;
+// A maior prévia que dá para abrir (no Canon CR2 o próprio RAW também começa como JPEG, de 14 bits, e é pulado)
+async function previaQueAbre(buf) {
+  for (const p of previas(buf)) { try { const meta = await sharp(p).metadata(); if (meta.width >= 160) return { previa: p, meta }; } catch {} }
+  return null;
 }
 
 const GIRO = { 3: 180, 6: 90, 8: 270 };
@@ -64,12 +70,12 @@ const GIRO = { 3: 180, 6: 90, 8: 270 };
 export async function medir(arquivo) {
   const buf = await fs.readFile(arquivo);
   const ext = path.extname(arquivo).toLowerCase();
-  const previa = JPG.has(ext) ? buf : maiorPrevia(buf);
-  if (!previa) throw new Error('sem prévia dentro do arquivo');
+  const achada = JPG.has(ext) ? { previa: buf, meta: await sharp(buf).metadata() } : await previaQueAbre(buf);
+  if (!achada) throw new Error('sem prévia dentro do arquivo');
+  const { previa, meta } = achada;
   let ex = {};
   try { ex = (await exifr.parse(buf, { pick: ['DateTimeOriginal', 'SubSecTimeOriginal', 'Orientation'], translateValues: false })) || {}; } catch {}
   // A prévia do RAW às vezes vem sem a rotação: usa a do RAW
-  const meta = await sharp(previa).metadata();
   const giro = meta.orientation && meta.orientation > 1 ? null : GIRO[ex.Orientation] || 0;
   const base = () => (giro === null ? sharp(previa).rotate() : sharp(previa).rotate(giro));
 
