@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS fotos(id INTEGER PRIMARY KEY, lote_id INTEGER NOT NUL
   exp REAL DEFAULT 0, temp INTEGER DEFAULT 0, pb INTEGER, editou_por TEXT, UNIQUE(lote_id, arquivo));
 CREATE INDEX IF NOT EXISTS fotos_lote ON fotos(lote_id, ordem);`);
 // colunas novas: a edição de verdade (JPG revelado), limpeza e o link da entrega no drive
-for (const [t, c] of [['fotos', 'final TEXT'], ['fotos', 'limpar INTEGER DEFAULT 1'], ['fotos', "limpezas TEXT DEFAULT ''"], ['lotes', 'link TEXT'], ['lotes', 'entregue_at TEXT'], ['lotes', 'aprovado_por TEXT'], ['lotes', 'local TEXT'], ['lotes', "detalhes TEXT DEFAULT '{}'"]]) {
+for (const [t, c] of [['fotos', 'final TEXT'], ['fotos', 'limpar INTEGER DEFAULT 1'], ['fotos', "limpezas TEXT DEFAULT ''"], ['lotes', 'link TEXT'], ['lotes', 'entregue_at TEXT'], ['lotes', 'aprovado_por TEXT'], ['lotes', 'local TEXT'], ['fotos', 'camera TEXT'], ['lotes', "detalhes TEXT DEFAULT '{}'"]]) {
   try { q.exec(`ALTER TABLE ${t} ADD COLUMN ${c}`); } catch {}
 }
 
@@ -59,8 +59,8 @@ export const detalhesDe = (l) => {
   return { briefing: String(d.briefing || d.obs || ''), pastas: lista(d.pastas), cameras, estilo: String(d.estilo || ''), prioridades: String(d.prioridades || ''), evitar: String(d.evitar || ''), duvidas: lista(d.duvidas) };
 };
 const horaOk = (h) => /^\s*([01]?\d|2[0-3])\s*[:h]\s*[0-5]\d(\s*:\s*[0-5]\d)?\s*$/i.test(h);
-const contagem = (lid) => {
-  const r = q.get('SELECT COUNT(*) n, SUM(estrelas=5) c5, SUM(estrelas=3) c3, SUM(estrelas=1) c1, SUM(grupo_n>1) rep FROM fotos WHERE lote_id=?', lid) || {};
+const contagem = (lid, cam = '') => {
+  const r = q.get(`SELECT COUNT(*) n, SUM(estrelas=5) c5, SUM(estrelas=3) c3, SUM(estrelas=1) c1, SUM(grupo_n>1) rep FROM fotos WHERE lote_id=?${cam ? ' AND camera=?' : ''}`, ...(cam ? [lid, cam] : [lid])) || {};
   return { n: r.n || 0, 5: r.c5 || 0, 3: r.c3 || 0, 1: r.c1 || 0, rep: r.rep || 0 };
 };
 // Quais fotos entram na edição: as de 5 estrelas, e as de 3 se a equipe pediu
@@ -143,7 +143,7 @@ router.post('/novo', (req, res) => {
   if (!nome || !pasta) return back(res, '/', '', 'Preencha o nome do casal e a pasta.');
   const local = String(req.body.local || '').trim().slice(0, 120) || null;
   const r = q.run("INSERT INTO lotes(nome, iniciais, data_evento, pasta, criado_por, local, status) VALUES(?,?,?,?,?,?,'briefing')", nome, iniciaisDe(nome), data, pasta, req.user.nome, local);
-  back(res, `/lote/${r.lastInsertRowid}/detalhes`, 'Lote criado. Conte como deve ser a edição (pastas, câmeras, estilo) e clique em Salvar e começar.');
+  back(res, `/lote/${r.lastInsertRowid}/detalhes`, 'Lote criado. Fale ou escreva o briefing e clique em ▶ Iniciar operação.');
 });
 
 router.post('/chave', (req, res) => {
@@ -202,9 +202,9 @@ ${d.duvidas.length ? html`<div class="alert" style="margin-top:12px"><div><b>Fal
 <div><label class="fl" for="dd">Data</label><input id="dd" name="data_evento" type="date" value="${l.data_evento || ''}"></div>
 <div><label class="fl" for="dl">Local</label><input id="dl" name="local" maxlength="120" value="${l.local || ''}" placeholder="Igreja, sítio, cidade"></div></div>
 </div>
-${refaz ? html`<p class="sub" style="font-size:12px;margin:14px 0 0">A seleção já foi feita. Se mudou pastas ou câmeras, use <b>Salvar e refazer a seleção</b> (as estrelas que você mudou continuam).</p>` : ''}
-<div class="row" style="gap:10px;margin-top:14px;flex-wrap:wrap"><button class="btn">${l.status === 'briefing' ? 'Salvar e começar a seleção →' : 'Salvar'}</button>
-${refaz ? html`<button class="btn o" name="refazer" value="1">Salvar e refazer a seleção</button>` : ''}
+${refaz ? html`<p class="sub" style="font-size:12px;margin:14px 0 0">A seleção já foi feita. Se mudou pastas ou câmeras, clique em <b>Iniciar operação de novo</b> (as estrelas que você mudou continuam).</p>` : ''}
+<div class="row" style="gap:10px;margin-top:14px;flex-wrap:wrap">${l.status === 'briefing' ? html`<button class="btn">▶ Iniciar operação</button><button class="btn o" name="so_salvar" value="1">Só salvar</button>`
+  : refaz ? html`<button class="btn" name="refazer" value="1">▶ Iniciar operação de novo</button><button class="btn o">Só salvar</button>` : html`<button class="btn">Salvar</button>`}
 <a class="btn o" href="/lote/${l.id}">Voltar ao lote</a></div>
 </form>${raw(CSS)}${raw(JS)}${raw(JS_MIC)}`));
 });
@@ -234,9 +234,9 @@ router.post('/lote/:id/detalhes', (req, res, next) => {
   const r = lerBriefing(l, req.body);
   if (r.erro) return back(res, `/lote/${l.id}/detalhes`, '', r.erro);
   gravarBriefing(l, r);
-  if (l.status === 'briefing') {
+  if (l.status === 'briefing' && req.body.so_salvar !== '1') {
     q.run("UPDATE lotes SET status='aguardando', msg='' WHERE id=?", l.id);
-    return back(res, `/lote/${l.id}`, 'Briefing salvo. O computador começa a seleção seguindo o briefing.');
+    return back(res, `/lote/${l.id}`, 'Operação iniciada. O computador já está buscando as fotos no HD; acompanhe aqui.');
   }
   if (req.body.refazer === '1' && ['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.status)) {
     q.run("UPDATE lotes SET status='aguardando', total=0, analisadas=0, msg='' WHERE id=?", l.id);
@@ -270,11 +270,16 @@ const FILTROS = { todas: ['Todas', ''], 5: ['5 estrelas', 'AND estrelas=5'], 3: 
 const POR_PAG = 120;
 router.get('/lote/:id', (req, res, next) => {
   const l = loteOu404(req); if (!l) return next();
-  const f = FILTROS[req.query.f] ? String(req.query.f) : 'todas', c = contagem(l.id), pg = Math.max(1, Number(req.query.p) || 1);
-  const fotos = q.all(`SELECT * FROM fotos WHERE lote_id=? ${FILTROS[f][1]} ORDER BY ordem LIMIT ? OFFSET ?`, l.id, POR_PAG, (pg - 1) * POR_PAG);
+  const f = FILTROS[req.query.f] ? String(req.query.f) : 'todas', pg = Math.max(1, Number(req.query.p) || 1);
+  // uma página de seleção por câmera (ou pasta): ?cam=Dan
+  const cams = q.all("SELECT COALESCE(camera,'') camera, COUNT(*) n, SUM(estrelas=5) c5 FROM fotos WHERE lote_id=? GROUP BY 1 ORDER BY MIN(ordem)", l.id);
+  const cam = cams.some((x) => x.camera && x.camera === req.query.cam) ? String(req.query.cam) : '';
+  const c = contagem(l.id, cam);
+  const fotos = q.all(`SELECT * FROM fotos WHERE lote_id=? ${cam ? 'AND camera=?' : ''} ${FILTROS[f][1]} ORDER BY ordem LIMIT ? OFFSET ?`, ...[l.id, ...(cam ? [cam] : []), POR_PAG, (pg - 1) * POR_PAG]);
   const nFiltro = f === 'todas' ? c.n : f === 'rep' ? c.rep : c[f];
   const pct = l.total ? Math.round((100 * l.analisadas) / l.total) : 0, trava = !mudavel(l);
-  const url = (o) => `/lote/${l.id}?f=${o.f ?? f}${o.p > 1 ? '&p=' + o.p : ''}`;
+  const url = (o) => `/lote/${l.id}?f=${o.f ?? f}${(o.cam ?? cam) ? '&cam=' + encodeURIComponent(o.cam ?? cam) : ''}${o.p > 1 ? '&p=' + o.p : ''}`;
+  const tot = contagem(l.id);
   res.send(layout(req, 'lotes', l.nome, html`
 ${topo(l, l.status === 'aguardando' || l.status === 'analisando' ? raw('Olhando foto <em>por foto.</em>') : raw('Sua seleção, <em>em estrelas.</em>'))}
 ${passos(l, 'selecao')}
@@ -282,6 +287,7 @@ ${l.status === 'briefing' ? html`<div class="card"><p style="margin:0">Antes de 
 ${l.status === 'aguardando' ? html`<div class="card"><p style="margin:0">Esperando o computador começar. Pasta: <b>${l.pasta}</b></p><p class="sub" style="font-size:13px">Deixe o programa aberto no computador onde está o HD.</p></div>` : ''}
 ${l.status === 'analisando' ? html`<div class="card"><div class="row" style="justify-content:space-between"><span>${l.analisadas} de ${l.total} fotos</span><b style="color:var(--gold)">${pct}%</b></div><div class="bar" style="margin-top:10px"><b style="width:${pct}%"></b></div><p class="sub" style="font-size:13px">Pode fechar esta página. As fotos aparecem aqui quando a seleção terminar.</p></div>` : ''}
 ${c.n && l.status !== 'analisando' ? html`
+${cams.filter((x) => x.camera).length > 1 ? html`<nav class="ed-cam-tabs" aria-label="Câmeras e pastas"><a class="tab${!cam ? ' s' : ''}" href="${url({ cam: '', f: 'todas', p: 1 }).replace(/&cam=[^&]*/, '')}">Todas as câmeras <small>${tot.n} · ${tot[5]}★</small></a>${cams.filter((x) => x.camera).map((x) => html`<a class="tab${x.camera === cam ? ' s' : ''}" href="${url({ cam: x.camera, f: 'todas', p: 1 })}">${x.camera} <small>${x.n} · ${x.c5 || 0}★</small></a>`)}</nav>` : ''}
 <nav class="ed-fil" aria-label="Filtrar">${Object.entries(FILTROS).map(([k, [t]]) => html`<a class="chip${k === f ? ' s' : ''}" href="${url({ f: k, p: 1 })}">${t} <b>${k === 'todas' ? c.n : k === 'rep' ? c.rep : c[k]}</b></a>`)}</nav>
 <p class="sub" style="font-size:12px;margin:0 0 12px">${trava ? 'O computador está gravando. Dá para mudar de novo quando terminar.' : 'Toque nas estrelas para mudar. 5 = top, 3 = talvez, 1 = último caso.'}</p>
 <div class="ed-grid">${fotos.map((x) => html`<figure class="ed-f${x.estrelas === 1 ? ' fraca' : ''}" id="f${x.id}">
@@ -293,8 +299,8 @@ ${nFiltro > POR_PAG ? html`<div class="row" style="justify-content:center;margin
 ${['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.status) ? html`<div class="card ed-acao"><h2>Seleção pronta? <em>Aprove e vá para a edição.</em></h2>
 <form method="post" action="/lote/${l.id}/selecionar">
 <div class="ed-et">${Object.entries(ETAPA).map(([k, t]) => html`<label class="chip${l.etapa === k ? ' s' : ''}"><input type="radio" name="etapa" value="${k}"${l.etapa === k ? raw(' checked') : ''}> ${t}</label>`)}</div>
-<label class="row" style="gap:10px;margin:6px 0 16px;font-size:14px"><input type="checkbox" name="incluir3" value="1"${l.incluir3 ? raw(' checked') : ''}> Editar também as de 3 estrelas (${c[3]} fotos)</label>
-<button class="btn">${l.status === 'selecao' ? 'Aprovar a seleção' : 'Atualizar a seleção'} (${c[5]}${l.incluir3 ? ` + ${c[3]}` : ''} fotos) →</button></form></div>` : ''}` : ''}
+<label class="row" style="gap:10px;margin:6px 0 16px;font-size:14px"><input type="checkbox" name="incluir3" value="1"${l.incluir3 ? raw(' checked') : ''}> Editar também as de 3 estrelas (${tot[3]} fotos)</label>
+<button class="btn">${l.status === 'selecao' ? 'Aprovar a seleção' : 'Atualizar a seleção'} de todas as câmeras (${tot[5]}${l.incluir3 ? ` + ${tot[3]}` : ''} fotos) →</button></form></div>` : ''}` : ''}
 ${raw(CSS)}${raw(JS)}`));
 });
 
@@ -452,13 +458,13 @@ api.post('/lotes/:id/fotos', (req, res) => {
   for (const f of fotos) {
     const arquivo = String(f.arquivo || '').replace(/[\\/]/g, '').slice(0, 200); if (!arquivo) continue;
     const h = sha(arquivo).slice(0, 24);
-    q.run(`INSERT INTO fotos(lote_id, arquivo, ordem, estrelas, estrelas_auto, motivo, grupo, grupo_n, nitidez, luz, tirada_em, w, h, thumb, depois, depois_pb) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(lote_id, arquivo) DO UPDATE SET ordem=excluded.ordem, estrelas=CASE WHEN fotos.mudou_por IS NULL THEN excluded.estrelas ELSE fotos.estrelas END,
+    q.run(`INSERT INTO fotos(lote_id, arquivo, ordem, estrelas, estrelas_auto, motivo, grupo, grupo_n, nitidez, luz, tirada_em, w, h, thumb, depois, depois_pb, camera) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(lote_id, arquivo) DO UPDATE SET ordem=excluded.ordem, camera=excluded.camera, estrelas=CASE WHEN fotos.mudou_por IS NULL THEN excluded.estrelas ELSE fotos.estrelas END,
       estrelas_auto=excluded.estrelas_auto, motivo=excluded.motivo, grupo=excluded.grupo, grupo_n=excluded.grupo_n, nitidez=excluded.nitidez, luz=excluded.luz,
       tirada_em=excluded.tirada_em, w=excluded.w, h=excluded.h, thumb=COALESCE(excluded.thumb, fotos.thumb), depois=COALESCE(excluded.depois, fotos.depois), depois_pb=COALESCE(excluded.depois_pb, fotos.depois_pb)`,
     l.id, arquivo, Number(f.ordem) || 0, n5(f.estrelas), n5(f.estrelas), String(f.motivo || '').slice(0, 120), Number(f.grupo) || 0, Math.max(1, Number(f.grupo_n) || 1),
     num(f.nitidez), num(f.luz), String(f.tirada_em || '').slice(0, 30) || null, Number(f.w) || null, Number(f.h) || null,
-    salvar(f.miniatura, h), salvar(f.depois, h + '-d'), salvar(f.depois_pb, h + '-p'));
+    salvar(f.miniatura, h), salvar(f.depois, h + '-d'), salvar(f.depois_pb, h + '-p'), String(f.camera || '').slice(0, 60) || null);
   }
   res.json({ ok: true, recebidas: fotos.length });
 });
@@ -485,6 +491,7 @@ api.post('/lotes/:id/finais', (req, res) => {
 
 // ---------- visual ----------
 const CSS = `<style>
+.ed-cam-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}.ed-cam-tabs .tab{border:1px solid var(--line);border-radius:12px;padding:8px 14px;text-decoration:none;color:inherit;font-weight:600;font-size:14px}.ed-cam-tabs .tab.s{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 14%,transparent)}.ed-cam-tabs small{font-weight:400;opacity:.75;margin-left:4px}
 .ed-det{margin:-6px 0 14px;font-size:13px;display:grid;gap:2px;white-space:pre-line}.ed-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.ed-cams{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}.ed-cam{border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:0}.ed-cam legend{font-weight:700;padding:0 6px}textarea{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--txt);font:15px Montserrat,sans-serif;resize:vertical}
 .ed-wrap{display:flex;flex-wrap:wrap;gap:18px;margin-top:18px}.ed-novo{flex:999 1 420px}.ed-pc{flex:1 1 260px;align-self:flex-start}
 .ed-como{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:22px 0 4px;max-width:640px}

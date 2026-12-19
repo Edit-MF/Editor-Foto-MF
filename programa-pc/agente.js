@@ -81,9 +81,11 @@ async function analisar(lote) {
     sinc = 'Horário das câmeras: ' + r.join(' · ') + '.';
     log(`🕒 ${lote.nome}: ${r.join(' · ')}`);
   }
+  // cada câmera (ou, sem câmera informada, cada pasta) vira uma página de seleção no site
+  for (const f of fotos) if (!f.camera) { const partes = f.nome.split('›'); f.camera = partes.length > 1 ? partes[partes.length - 2] : ''; }
   darEstrelas(fotos);
   for (let i = 0; i < fotos.length; i += 30) {
-    await api(`/lotes/${lote.id}/fotos`, { fotos: fotos.slice(i, i + 30).map((f) => ({ arquivo: f.nome, ordem: f.ordem, estrelas: f.estrelas, motivo: f.motivo, grupo: f.grupo, grupo_n: f.grupo_n,
+    await api(`/lotes/${lote.id}/fotos`, { fotos: fotos.slice(i, i + 30).map((f) => ({ arquivo: f.nome, camera: f.camera, ordem: f.ordem, estrelas: f.estrelas, motivo: f.motivo, grupo: f.grupo, grupo_n: f.grupo_n,
       nitidez: f.nitidez != null ? Math.round(f.nitidez) : null, luz: f.luz != null ? Math.round(f.luz) : null, tirada_em: f.quando ? new Date(f.quando).toISOString() : null, w: f.w, h: f.h, miniatura: f.miniatura, depois: f.depois, depois_pb: f.depois_pb })) });
   }
   const c = (n) => fotos.filter((f) => f.estrelas === n).length;

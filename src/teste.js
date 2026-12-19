@@ -158,6 +158,13 @@ ok(ab.pastas.length === 2 && ab.pastas[1] === 'F:\\Backup', 'O computador recebe
 rs = await lucas.post(`/lote/${lb.id}/briefing`, { nome: 'Bia e Caio', briefing: 'explore tudo' });
 ok(rs.loc.includes('erro=') && q.get('SELECT detalhes FROM lotes WHERE id=?', lb.id).detalhes.includes('explore tudo'), 'Sem o Claude ligado, guarda o texto do briefing e avisa');
 
+// --- 6. Uma página de seleção por câmera
+await api(`/lotes/${lb.id}/fotos`, { fotos: [{ arquivo: 'DAN›_A1.ARW', camera: 'Dan', ordem: 1, estrelas: 5 }, { arquivo: 'DAN›_A2.ARW', camera: 'Dan', ordem: 3, estrelas: 3 }, { arquivo: 'JU›IMG_1.CR3', camera: 'Ju', ordem: 2, estrelas: 5 }] });
+await api(`/lotes/${lb.id}/progresso`, { status: 'selecao', total: 3, analisadas: 3 });
+const pj = (await lucas.get(`/lote/${lb.id}?cam=Ju`)).text;
+ok(pj.includes('Todas as câmeras') && pj.includes('JU›IMG_1.CR3') && !pj.includes('DAN›_A1.ARW'), 'Cada câmera tem a sua página de seleção');
+ok((await lucas.get(`/lote/${lb.id}`)).text.includes('DAN›_A2.ARW'), 'Todas as câmeras juntas na ordem do dia');
+
 console.log(fails ? `\n${fails} teste(s) falharam` : '\nTodos os testes passaram ✔');
 server.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 process.exit(fails ? 1 : 0);
