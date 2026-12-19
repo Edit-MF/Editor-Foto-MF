@@ -28,6 +28,9 @@ for (const [t, c] of [['fotos', 'final TEXT'], ['fotos', 'limpar INTEGER DEFAULT
   try { q.exec(`ALTER TABLE ${t} ADD COLUMN ${c}`); } catch {}
 }
 
+// Chave do computador definida no servidor (variável PC_CHAVE_HASH = sha256 da chave): liga o PC sem precisar do botão no site
+if (/^[0-9a-f]{64}$/.test(process.env.PC_CHAVE_HASH || '')) q.run("INSERT INTO meta(k,v) VALUES('pc_chave_hash',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", process.env.PC_CHAVE_HASH);
+
 const THUMBS = path.join(DATA_DIR, 'miniaturas');
 fs.mkdirSync(THUMBS, { recursive: true });
 
