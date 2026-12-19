@@ -13,11 +13,12 @@ export const confereSenha = (senha, guardada) => {
 };
 export const senhaFraca = (s) => (String(s || '').length < 8 ? 'A senha precisa ter pelo menos 8 caracteres.' : '');
 
-// Primeiro acesso: cria o master com ADMIN_EMAIL e ADMIN_SENHA (pede troca da senha no primeiro login)
+// Cria o master de ADMIN_EMAIL com a senha provisória ADMIN_SENHA (pede troca da senha no primeiro login).
+// Se esse e-mail já existe, não mexe nele; trocar ADMIN_EMAIL no servidor acrescenta um master novo.
 export function criarMaster() {
-  if (q.get("SELECT 1 FROM usuarios WHERE papel='master'")) return;
   const email = process.env.ADMIN_EMAIL, senha = process.env.ADMIN_SENHA;
-  if (!email || !senha) { console.log('⚠ Defina ADMIN_EMAIL e ADMIN_SENHA para criar o primeiro acesso.'); return; }
+  if (!email || !senha) { if (!q.get("SELECT 1 FROM usuarios WHERE papel='master'")) console.log('⚠ Defina ADMIN_EMAIL e ADMIN_SENHA para criar o primeiro acesso.'); return; }
+  if (q.get('SELECT 1 FROM usuarios WHERE email=?', email)) return;
   q.run("INSERT INTO usuarios(nome, email, senha, papel, trocar_senha) VALUES(?,?,?,'master',1)", process.env.ADMIN_NOME || 'Lucas', email, hashSenha(senha));
   console.log('Primeiro acesso criado para', email);
 }
