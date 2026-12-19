@@ -5,6 +5,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import sharp from 'sharp';
+import { previas } from './analise.js';
 
 // Tamanho do lado maior em cada etapa (medido na entrega do casamento N&F)
 export const LADO = { previa: 4000, completa: 4500 };
@@ -38,27 +40,54 @@ const curva = (pts) => '1;' + pts.map(([x, y]) => `${(x / 255).toFixed(4)};${(y 
 // A mesma curva do preset do Lightroom: pretos levantados (piso 14), altas suaves
 const CURVA_MF = [[0, 14], [60, 58], [128, 132], [196, 200], [255, 250]];
 
+// Mede a cor da cena na prévia da câmera: rb = vermelho/azul dos meios-tons (1,0 neutro; acima de 1,1 é luz quente de abajur/tungstênio)
+export async function medirCena(arquivo) {
+  try {
+    const buf = await fsp.readFile(arquivo);
+    const p = /\.jpe?g$/i.test(arquivo) ? buf : previas(buf)[0];
+    if (!p) return null;
+    const { data } = await sharp(p).resize(200, 200, { fit: 'inside' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < data.length; i += 3) { const y = (data[i] + data[i + 1] + data[i + 2]) / 3; if (y > 40 && y < 225) { r += data[i]; g += data[i + 1]; b += data[i + 2]; } }
+    return b ? { rb: r / b, gb: g / b } : null;
+  } catch { return null; }
+}
+
+// Ganhos de cor por canal: luz quente (interna) é puxada para perto do neutro, mantendo um pouco do clima; luz de dia ganha só um leve calor
+// interna: quanto tirar do amarelo na luz quente (0 = deixa como a câmera, 1 = quase neutro)
+export const ESTILO = { interna: 0.8, alvoInterna: 1.06, saturacao: -12 };
+export function ganhos(cena, temp = 0, interna = ESTILO.interna) {
+  const ajuste = 1 + (Number(temp) || 0) / 100; // ajuste da equipe: +10 = 10% mais quente
+  const rb = cena?.rb || 1;
+  const INTERNA = 1.10;
+  let c = rb > INTERNA ? Math.pow(ESTILO.alvoInterna / rb, interna) : 1.03; // c < 1 esfria, c > 1 aquece
+  c *= ajuste;
+  return { r: Math.sqrt(c), b: 1 / Math.sqrt(c), interna: rb > INTERNA };
+}
+// Curva que multiplica um canal por g (sem estourar)
+const ganho = (g) => (Math.abs(g - 1) < 0.003 ? '0;' : g < 1 ? `1;0;0;0.5;${(0.5 * g).toFixed(4)};1;${g.toFixed(4)};`
+  : `1;0;0;0.25;${(0.25 * g).toFixed(4)};0.5;${Math.min(0.96, 0.5 * g).toFixed(4)};1;1;`);
+
 // Perfil .pp3 do estilo Monte Filmes. exp: luz em stops (-2 a +2). temp: cor de -30 (fria) a +30 (quente). pb: preto e branco.
-export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa } = {}) {
+export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena = null, interna = ESTILO.interna, saturacao = ESTILO.saturacao } = {}) {
   const luz = Math.max(-2, Math.min(2, Number(exp) || 0)), cor = Math.max(-30, Math.min(30, Number(temp) || 0));
-  const quente = (6 + cor) / 100; // o "+6" de temperatura do preset, mais o ajuste da equipe
+  const gn = ganhos(cena, cor, interna);
   const linhas = [
     '[Version]', 'AppVersion=5.10', 'Version=349', '',
-    '[Exposure]', 'Auto=false', `Compensation=${(0.15 + luz).toFixed(2)}`, 'Brightness=0', 'Contrast=12', 'Saturation=-4', 'Black=0',
-    'HighlightCompr=35', 'HighlightComprThreshold=0', 'ShadowCompr=50', 'CurveMode=Standard', 'CurveMode2=Standard', `Curve=${curva(CURVA_MF)}`, 'Curve2=0;', '',
+    '[Exposure]', 'Auto=false', `Compensation=${(0.15 + luz).toFixed(2)}`, 'Brightness=0', 'Contrast=4', `Saturation=${saturacao}`, 'Black=0',
+    'HighlightCompr=45', 'HighlightComprThreshold=0', 'ShadowCompr=50', 'CurveMode=Standard', 'CurveMode2=Standard', `Curve=${curva(CURVA_MF)}`, 'Curve2=0;', '',
     '[HLRecovery]', 'Enabled=true', 'Method=Coloropp', '',
     '[Shadows & Highlights]', 'Enabled=true', 'Highlights=30', 'HighlightTonalWidth=70', 'Shadows=20', 'ShadowTonalWidth=30', 'Radius=40', 'Lab=false', '',
-    '[Vibrance]', 'Enabled=true', `Pastels=${pb ? 0 : 14}`, `Saturated=${pb ? 0 : 4}`, 'PSThreshold=0;75;', 'ProtectSkins=true', 'AvoidColorShift=true', 'PastSatTog=true', '',
+    '[Vibrance]', 'Enabled=true', `Pastels=${pb ? 0 : 4}`, `Saturated=${pb ? 0 : -10}`, 'PSThreshold=0;75;', 'ProtectSkins=true', 'AvoidColorShift=true', 'PastSatTog=true', '',
     // quente e natural: um pouco mais de vermelho, menos azul (meios-tons âmbar)
     '[RGB Curves]', 'Enabled=true', 'LumaMode=false',
-    `rCurve=${pb ? '0;' : curva([[0, 0], [128, 128 + 255 * quente * 0.35], [255, 255]])}`, 'gCurve=0;',
-    `bCurve=${pb ? '0;' : curva([[0, 2], [128, 128 - 255 * quente * 0.55], [255, 250]])}`, '',
+    `rCurve=${pb ? '0;' : ganho(gn.r)}`, 'gCurve=0;', `bCurve=${pb ? '0;' : ganho(gn.b)}`, '',
     // verdes contidos (canal verde da saturação por cor do HSV)
-    '[HSV Equalizer]', 'Enabled=true', 'HCurve=0;', `SCurve=${pb ? '0;' : '1;0.0;0.50;0.35;0.35;0.2;0.50;0.35;0.35;0.36;0.37;0.35;0.35;0.55;0.50;0.35;0.35;'}`, 'VCurve=0;', '',
-    '[Sharpening]', 'Enabled=true', 'Method=usm', 'Radius=0.5', 'Amount=150', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', '',
+    '[HSV Equalizer]', 'Enabled=true', 'HCurve=0;', `SCurve=${pb ? '0;' : '1;0.0;0.50;0.35;0.35;0.2;0.50;0.35;0.35;0.36;0.38;0.35;0.35;0.48;0.40;0.35;0.35;0.62;0.50;0.35;0.35;'}`, 'VCurve=0;', '',
+    '[Sharpening]', 'Enabled=true', 'Method=usm', 'Radius=0.5', 'Amount=90', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', '',
     '[PCVignette]', 'Enabled=true', 'Strength=-0.25', 'Feather=70', 'Roundness=50', '',
     '[Resize]', 'Enabled=true', 'Scale=1', 'AppliesTo=Cropped area', 'Method=Lanczos', 'DataSpecified=4', `Width=${lado}`, `Height=${lado}`, `LongEdge=${lado}`, `ShortEdge=${lado}`, 'AllowUpscaling=false', '',
-    '[PostResizeSharpening]', 'Enabled=true', 'Contrast=15', 'Method=rld', 'Radius=0.5', 'Amount=150', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', 'DeconvRadius=0.45', 'DeconvAmount=100', 'DeconvDamping=0', 'DeconvIterations=100', '',
+    '[PostResizeSharpening]', 'Enabled=true', 'Contrast=15', 'Method=rld', 'Radius=0.5', 'Amount=150', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', 'DeconvRadius=0.45', 'DeconvAmount=60', 'DeconvDamping=0', 'DeconvIterations=100', '',
     '[Color Management]', 'OutputProfile=RTv4_sRGB', 'OutputProfileIntent=Relative', 'OutputBPC=true', '',
   ];
   if (pb) linhas.push(
@@ -68,6 +97,27 @@ export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa } = {
     'GammaRed=0', 'GammaGreen=0', 'GammaBlue=0', 'BeforeCurveMode=Standard', 'AfterCurveMode=Standard', 'BeforeCurve=0;', 'AfterCurve=0;', '',
   );
   return linhas.join('\n') + '\n';
+}
+
+// Grão de filme leve e quase imperceptível (mais nos meios-tons, nada nas luzes e sombras extremas). forca 1 = padrão Monte Filmes
+export async function granular(origem, destino, forca = 1) {
+  const img = sharp(origem);
+  const { data, info } = await img.clone().removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const W = info.width, H = info.height, w = Math.ceil(W / 1.6), h = Math.ceil(H / 1.6);
+  // ruído em resolução menor e ampliado: o grão fica com ~1,5 px, como filme, e não como ruído digital
+  const r = Buffer.alloc(w * h);
+  let semente = 1234567;
+  const aleat = () => { semente = (semente * 1103515245 + 12345) & 0x7fffffff; return semente / 0x7fffffff; };
+  for (let i = 0; i < r.length; i++) r[i] = Math.max(0, Math.min(255, Math.round(128 + (aleat() + aleat() + aleat() - 1.5) * 60)));
+  const ruido = await sharp(r, { raw: { width: w, height: h, channels: 1 } }).resize(W, H, { kernel: 'cubic' }).raw().toBuffer();
+  const amp = 0.09 * forca;
+  for (let i = 0, j = 0; i < data.length; i += 3, j++) {
+    const y = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+    const peso = 1 - Math.abs(y - 128) / 140; // mais nos meios-tons
+    const d = (ruido[j] - 128) * amp * (peso > 0 ? peso : 0);
+    for (let c = 0; c < 3; c++) { const v = data[i + c] + d; data[i + c] = v < 0 ? 0 : v > 255 ? 255 : v; }
+  }
+  await sharp(data, { raw: { width: W, height: H, channels: 3 } }).withMetadata({ icc: 'srgb' }).jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(destino);
 }
 
 const rodar = (cmd, args) => new Promise((ok, falha) => {
@@ -80,12 +130,14 @@ export async function revelar(cli, arquivo, destino, ajustes = {}) {
   const pasta = await fsp.mkdtemp(path.join(os.tmpdir(), 'mf-revelar-'));
   try {
     const pp3 = path.join(pasta, 'monte-filmes.pp3');
-    await fsp.writeFile(pp3, perfil(ajustes));
+    const cena = ajustes.cena !== undefined ? ajustes.cena : await medirCena(arquivo);
+    await fsp.writeFile(pp3, perfil({ ...ajustes, cena }));
     const tmp = path.join(pasta, 'saida.jpg');
     // -d: perfil padrão por baixo, -p: estilo Monte Filmes por cima, -j92: qualidade 92, -Y: sobrescreve, -c: arquivo (sempre por último)
     await rodar(cli, ['-q', '-Y', '-d', '-p', pp3, '-o', tmp, '-j92', '-js3', '-c', arquivo]);
     if (!fs.existsSync(tmp)) throw new Error('o RawTherapee não gerou o JPG');
-    await fsp.copyFile(tmp, destino);
+    if (ajustes.grao === 0) await fsp.copyFile(tmp, destino);
+    else await granular(tmp, destino, ajustes.grao ?? 1);
     return destino;
   } finally { await fsp.rm(pasta, { recursive: true, force: true }).catch(() => {}); }
 }
