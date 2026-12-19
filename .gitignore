@@ -5,3 +5,6 @@ dados
 *.db-*
 *.log
 programa-pc/config.txt
+programa-pc/google-cliente.json
+programa-pc/google-token.json
+programa-pc/modelos/

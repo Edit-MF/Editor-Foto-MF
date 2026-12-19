@@ -117,6 +117,29 @@ ok(q.get('SELECT status FROM lotes WHERE id=?', lote.id).status === 'pronto', 'O
 await lucas.post(`/lote/${lote.id}/reabrir`, {});
 ok(q.get('SELECT status FROM lotes WHERE id=?', lote.id).status === 'edicao', 'Dá para editar de novo depois de pronto');
 
+// --- 4. Revisão da edição e entrega no drive
+const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+await lucas.post(`/lote/${lote.id}/enviar`, {});
+ok(q.get('SELECT status FROM lotes WHERE id=?', lote.id).status === 'aprovado', 'Mandar editar põe o lote para o computador');
+ok((await lucas.post(`/lote/${lote.id}/entregar`, {})).loc.includes('erro='), 'Não dá para entregar antes de revisar');
+await api(`/lotes/${lote.id}/finais`, { fotos: [{ arquivo: 'IMG_1.CR3', final: JPG, limpezas: 'Tirei: lixeira' }] });
+await api(`/lotes/${lote.id}/progresso`, { status: 'revisao', msg: 'Revise' });
+const f1 = q.get("SELECT final, limpezas FROM fotos WHERE lote_id=? AND arquivo='IMG_1.CR3'", lote.id);
+ok(f1.final && f1.limpezas === 'Tirei: lixeira', 'O computador manda a foto editada e o que limpou');
+ed = (await lucas.get(`/lote/${lote.id}/edicao`)).text;
+ok(ed.includes('Aprovar e enviar ao drive') && ed.includes('Tirei: lixeira') && ed.includes('2026_Nina'), 'A revisão mostra a edição, a limpeza e a pasta do drive');
+await lucas.post(`/foto/${fs4[0].id}/edicao`, { limpar: '0' });
+ok(q.get('SELECT limpar FROM fotos WHERE id=?', fs4[0].id).limpar === 0, 'Dá para desligar a limpeza de uma foto');
+await lucas.post(`/lote/${lote.id}/entregar`, {});
+ok(q.get('SELECT status, aprovado_por FROM lotes WHERE id=?', lote.id).aprovado_por === 'Lucas', 'Aprovar a edição registra quem aprovou');
+tr = await api('/trabalho');
+const en = tr.entregar.find((l) => l.id === lote.id);
+ok(en && /^\d{2}\.\d{2}\.\d{4}_Nina/.test(en.pasta_drive), 'O computador recebe o lote para entregar, com a pasta data_casal');
+await api(`/lotes/${lote.id}/progresso`, { status: 'entregue', link: 'https://evil.example/x' });
+ok(q.get('SELECT link FROM lotes WHERE id=?', lote.id).link === null, 'Só aceita link do Google Drive');
+await api(`/lotes/${lote.id}/progresso`, { status: 'entregue', link: 'https://drive.google.com/drive/folders/abc' });
+ok((await lucas.get(`/lote/${lote.id}/edicao`)).text.includes('drive.google.com/drive/folders/abc'), 'Depois de entregue, mostra o link da pasta');
+
 console.log(fails ? `\n${fails} teste(s) falharam` : '\nTodos os testes passaram ✔');
 server.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 process.exit(fails ? 1 : 0);
