@@ -100,6 +100,8 @@ await lucas.post(`/foto/${fs4[0].id}/edicao`, { exp: '0.4', temp: '10', pb: '' }
 await lucas.post(`/foto/${fs4[1].id}/edicao`, { exp: '9', temp: '-99', pb: '1' });
 const a1 = q.get('SELECT exp, temp, pb FROM fotos WHERE id=?', fs4[0].id), a2 = q.get('SELECT exp, temp, pb FROM fotos WHERE id=?', fs4[1].id);
 ok(a1.exp === 0.4 && a1.temp === 10 && a1.pb === null && a2.exp === 1.5 && a2.temp === -20 && a2.pb === 1, 'Ajustes de luz, cor e P&B por foto (com limites)');
+await lucas.post(`/foto/${fs4[0].id}/areas`, { areas: JSON.stringify([[0.955, 0.77, 1, 1], [0.9, 0.9, 0.9, 0.9], [-1, 0, 2, 0.5]]) });
+ok(q.get('SELECT areas FROM fotos WHERE id=?', fs4[0].id).areas === '[[0.955,0.77,1,1],[0,0,1,0.5]]', 'Áreas marcadas para tirar da foto (descarta as inválidas e limita a 0–1)');
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'pb' });
 ok(q.get('SELECT estilo FROM lotes WHERE id=?', lote.id).estilo === 'pb' && q.get('SELECT pb FROM fotos WHERE id=?', fs4[1].id).pb === null, 'Estilo do lote em Preto e branco vale para todas');
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'cor' });

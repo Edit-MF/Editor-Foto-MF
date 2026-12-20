@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS fotos(id INTEGER PRIMARY KEY, lote_id INTEGER NOT NUL
   exp REAL DEFAULT 0, temp INTEGER DEFAULT 0, pb INTEGER, editou_por TEXT, UNIQUE(lote_id, arquivo));
 CREATE INDEX IF NOT EXISTS fotos_lote ON fotos(lote_id, ordem);`);
 // colunas novas: a edição de verdade (JPG revelado), limpeza e o link da entrega no drive
-for (const [t, c] of [['fotos', 'final TEXT'], ['fotos', 'limpar INTEGER DEFAULT 1'], ['fotos', "limpezas TEXT DEFAULT ''"], ['lotes', 'link TEXT'], ['lotes', 'entregue_at TEXT'], ['lotes', 'aprovado_por TEXT'], ['lotes', 'local TEXT'], ['fotos', 'camera TEXT'], ['lotes', "detalhes TEXT DEFAULT '{}'"]]) {
+for (const [t, c] of [['fotos', 'final TEXT'], ['fotos', 'limpar INTEGER DEFAULT 1'], ['fotos', "limpezas TEXT DEFAULT ''"], ['lotes', 'link TEXT'], ['lotes', 'entregue_at TEXT'], ['lotes', 'aprovado_por TEXT'], ['lotes', 'local TEXT'], ['fotos', 'camera TEXT'], ['fotos', "areas TEXT DEFAULT ''"], ['lotes', "detalhes TEXT DEFAULT '{}'"]]) {
   try { q.exec(`ALTER TABLE ${t} ADD COLUMN ${c}`); } catch {}
 }
 
@@ -347,7 +347,7 @@ ${passos(l, 'edicao')}
 <div class="card ed-estilo"><div><h2>Estilo do lote</h2><p class="sub" style="margin:0;font-size:13px">${ETAPA[l.etapa] || 'Prévia'} · ${total} fotos${ajustadas ? ` · ${ajustadas} com ajuste próprio` : ''}</p></div>
 <form method="post" action="/lote/${l.id}/estilo" class="ed-et">${Object.entries(ESTILO).map(([k, t]) => html`<button name="estilo" value="${k}" class="chip${l.estilo === k ? ' s' : ''}"${trava ? raw(' disabled') : ''}>${t}</button>`)}</form></div>
 <p class="sub" style="font-size:12px;margin:14px 0 12px">${revisar ? html`Este é o JPG editado de verdade${limpas ? `, com limpeza em ${limpas} fotos` : ''}. Arraste a linha para comparar. Mude luz, cor, P&B ou a limpeza nas que precisar e peça para refazer.` : 'Arraste a linha para comparar. O depois aqui é uma prévia rápida: a edição de verdade (com a limpeza) é feita pelo computador quando você mandar editar.'}</p>
-<div class="ed-grid ed-grid-l">${fotos.map((x) => { const pb = x.pb != null ? !!x.pb : pbLote; return html`<figure class="ed-f ed-e" id="f${x.id}" data-id="${x.id}" data-exp="${x.exp || 0}" data-temp="${x.temp || 0}" data-pb="${pb ? 1 : 0}" data-pbl="${pbLote ? 1 : 0}" data-dc="/mini/${x.id}?v=${revisar && x.final ? 'final' : 'depois'}" data-dp="/mini/${x.id}?v=${revisar && x.final ? 'final' : 'pb'}">
+<div class="ed-grid ed-grid-l">${fotos.map((x) => { const pb = x.pb != null ? !!x.pb : pbLote; return html`<figure class="ed-f ed-e" id="f${x.id}" data-id="${x.id}" data-exp="${x.exp || 0}" data-temp="${x.temp || 0}" data-pb="${pb ? 1 : 0}" data-pbl="${pbLote ? 1 : 0}" data-areas="${areasLimpas(x.areas).length ? JSON.stringify(areasLimpas(x.areas)) : ''}" data-dc="/mini/${x.id}?v=${revisar && x.final ? 'final' : 'depois'}" data-dp="/mini/${x.id}?v=${revisar && x.final ? 'final' : 'pb'}">
 <div class="cmp" style="--x:50%"><img src="/mini/${x.id}" alt="${x.arquivo}, antes" loading="lazy" width="${x.w || 300}" height="${x.h || 200}">
 <div class="cmp-d"><img src="/mini/${x.id}?v=${revisar && x.final ? 'final' : pb ? 'pb' : 'depois'}" alt="${x.arquivo}, depois" loading="lazy" width="${x.w || 300}" height="${x.h || 200}"><span class="tint"></span></div>
 <span class="cmp-l" aria-hidden="true"></span><em class="cmp-a">Antes</em><em class="cmp-b">Depois</em>
@@ -356,6 +356,7 @@ ${passos(l, 'edicao')}
 <div class="aj"><span>Luz</span><button type="button" data-a="exp" data-d="-0.1" aria-label="Menos luz"${trava ? raw(' disabled') : ''}>−</button><output data-o="exp"></output><button type="button" data-a="exp" data-d="0.1" aria-label="Mais luz"${trava ? raw(' disabled') : ''}>+</button></div>
 <div class="aj"><span>Cor</span><button type="button" data-a="temp" data-d="-5" aria-label="Mais fria"${trava ? raw(' disabled') : ''}>Fria</button><output data-o="temp"></output><button type="button" data-a="temp" data-d="5" aria-label="Mais quente"${trava ? raw(' disabled') : ''}>Quente</button></div>
 <div class="aj"><span>P&amp;B</span><button type="button" data-a="pb" class="tg${pb ? ' on' : ''}" aria-pressed="${pb ? 'true' : 'false'}"${trava ? raw(' disabled') : ''}>${pb ? 'Sim' : 'Não'}</button><button type="button" data-a="zerar" class="zr"${trava ? raw(' disabled') : ''}>Desfazer</button></div>
+<div class="aj"><span>Tirar</span><button type="button" data-a="marcar"${trava ? raw(' disabled') : ''}>✂ Marcar área</button><button type="button" data-a="desmarcar" class="zr"${trava ? raw(' disabled') : ''}>Apagar marcas</button><small class="sub mk-n" style="grid-column:1/5;font-size:12px"></small></div>
 ${x.limpezas ? html`<div class="aj"><span>Limpo</span><button type="button" data-a="limpar" class="tg${x.limpar ? ' on' : ''}" aria-pressed="${x.limpar ? 'true' : 'false'}" data-l="${x.limpar ? 1 : 0}"${trava ? raw(' disabled') : ''}>${x.limpar ? 'Sim' : 'Não'}</button><small class="sub" style="grid-column:3/5;font-size:12px">${x.limpezas}</small></div>` : ''}
 </figcaption></figure>`; })}</div>
 ${total > POR_PAG_ED ? html`<div class="row" style="justify-content:center;margin:18px 0">${pg > 1 ? html`<a class="btn o xs" href="/lote/${l.id}/edicao?p=${pg - 1}">← Anteriores</a>` : ''}<span class="sub">Página ${pg} de ${Math.ceil(total / POR_PAG_ED)}</span>${pg * POR_PAG_ED < total ? html`<a class="btn o xs" href="/lote/${l.id}/edicao?p=${pg + 1}">Próximas →</a>` : ''}</div>` : ''}
@@ -390,6 +391,16 @@ router.post('/foto/:id/edicao', (req, res, next) => {
   const limpar = req.body.limpar === '0' ? 0 : 1;
   q.run('UPDATE fotos SET exp=?, temp=?, pb=?, limpar=?, editou_por=? WHERE id=?', limExp(req.body.exp), limTemp(req.body.temp), pb, limpar, req.user.nome, x.id);
   res.json({ ok: true });
+});
+
+// Áreas que o Lucas marcou para o computador tirar da foto: [[x0,y0,x1,y1],...] de 0 a 1
+const areasLimpas = (txt) => { try { const a = JSON.parse(txt); if (!Array.isArray(a)) return []; return a.slice(0, 8).map((c) => (Array.isArray(c) && c.length === 4 ? c.map((v) => Math.max(0, Math.min(1, Number(v) || 0))) : null)).filter((c) => c && c[2] - c[0] > 0.005 && c[3] - c[1] > 0.005).map((c) => c.map((v) => Math.round(v * 1000) / 1000)); } catch { return []; } };
+router.post('/foto/:id/areas', (req, res, next) => {
+  const x = fotoOu404(req); if (!x) return next();
+  if (x.status === 'aprovado') return res.status(409).json({ erro: 'O computador está gravando este lote.' });
+  const a = areasLimpas(req.body.areas);
+  q.run('UPDATE fotos SET areas=?, limpar=1, editou_por=? WHERE id=?', a.length ? JSON.stringify(a) : '', req.user.nome, x.id);
+  res.json({ ok: true, areas: a });
 });
 
 router.post('/lote/:id/enviar', (req, res, next) => {
@@ -427,7 +438,7 @@ api.get('/trabalho', (_req, res) => {
     .map(({ detalhes, ...l }) => { const d = detalhesDe({ detalhes }); return { ...l, cameras: d.cameras, pastas: d.pastas }; });
   const lote = (l) => ({
     id: l.id, nome: l.nome, iniciais: l.iniciais, pasta: l.pasta, pastas: detalhesDe(l).pastas, etapa: l.etapa, incluir3: l.incluir3, estilo: l.estilo, data_evento: l.data_evento, pasta_drive: nomePasta(l),
-    fotos: q.all('SELECT arquivo, estrelas, ordem, exp, temp, pb, limpar FROM fotos WHERE lote_id=? ORDER BY ordem', l.id),
+    fotos: q.all('SELECT arquivo, estrelas, ordem, exp, temp, pb, limpar, areas FROM fotos WHERE lote_id=? ORDER BY ordem', l.id),
   });
   const gravar = q.all("SELECT * FROM lotes WHERE status='aprovado' ORDER BY id").map(lote);
   const entregar = q.all("SELECT * FROM lotes WHERE status='entregar' ORDER BY id").map(lote);
@@ -552,12 +563,25 @@ f.querySelector('[data-o=exp]').textContent=e===0?'0':(e>0?'+':'')+e.toFixed(1);
 var b=f.querySelector('[data-a=pb]');b.classList.toggle('on',pb);b.setAttribute('aria-pressed',pb);b.textContent=pb?'Sim':'Não'}
 var timers={};function salva(f){clearTimeout(timers[f.dataset.id]);timers[f.dataset.id]=setTimeout(function(){
 fetch('/foto/'+f.dataset.id+'/edicao',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'exp='+f.dataset.exp+'&temp='+f.dataset.temp+'&pb='+(f.dataset.pbm||'')+'&limpar='+(f.dataset.lim||((f.querySelector('[data-a=limpar]')||{dataset:{l:'1'}}).dataset.l))}).catch(function(){})},400)}
-document.querySelectorAll('.ed-e').forEach(function(f){mostra(f);var c=f.querySelector('.cmp');
+var st=document.createElement('style');st.textContent='.mk{position:absolute;inset:0;z-index:5;cursor:crosshair;touch-action:none;display:none}.marca .mk{display:block}.mk i{position:absolute;border:2px solid #ff3b3b;background:rgba(255,59,59,.22)}';document.head.appendChild(st);
+function areasDe(f){try{return JSON.parse(f.dataset.areas||'[]')}catch(e){return[]}}
+function pinta(f){var m=f.querySelector('.mk'),a=areasDe(f);m.querySelectorAll('i').forEach(function(i){i.remove()});a.forEach(function(c){var i=document.createElement('i');i.style.left=c[0]*100+'%';i.style.top=c[1]*100+'%';i.style.width=(c[2]-c[0])*100+'%';i.style.height=(c[3]-c[1])*100+'%';m.appendChild(i)});
+f.querySelector('.mk-n').textContent=a.length?a.length+' área(s) marcada(s): o computador tira na edição e preenche com o fundo.':'';f.classList.toggle('tem-mk',a.length>0)}
+function salvaAreas(f){fetch('/foto/'+f.dataset.id+'/areas',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'areas='+encodeURIComponent(f.dataset.areas||'[]')}).catch(function(){})}
+function marcador(f){var c=f.querySelector('.cmp'),m=document.createElement('div');m.className='mk';c.appendChild(m);var ini=null,box=null;
+m.addEventListener('pointerdown',function(e){e.preventDefault();m.setPointerCapture(e.pointerId);var r=m.getBoundingClientRect();ini=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];box=document.createElement('i');m.appendChild(box)});
+m.addEventListener('pointermove',function(e){if(!ini)return;var r=m.getBoundingClientRect(),x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));
+box.style.left=Math.min(ini[0],x)*100+'%';box.style.top=Math.min(ini[1],y)*100+'%';box.style.width=Math.abs(x-ini[0])*100+'%';box.style.height=Math.abs(y-ini[1])*100+'%'});
+m.addEventListener('pointerup',function(e){if(!ini)return;var r=m.getBoundingClientRect(),x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height)),b=[Math.min(ini[0],x),Math.min(ini[1],y),Math.max(ini[0],x),Math.max(ini[1],y)];ini=null;
+if(b[2]-b[0]>0.01&&b[3]-b[1]>0.01){var a=areasDe(f);a.push(b.map(function(v){return Math.round(v*1000)/1000}));f.dataset.areas=JSON.stringify(a);salvaAreas(f)}pinta(f)});pinta(f)}
+document.querySelectorAll('.ed-e').forEach(function(f){mostra(f);marcador(f);var c=f.querySelector('.cmp');
 c.querySelector('input').addEventListener('input',function(e){c.style.setProperty('--x',e.target.value+'%')});
 f.querySelectorAll('.aj button').forEach(function(b){b.addEventListener('click',function(){var a=b.dataset.a;
 if(a==='exp')f.dataset.exp=Math.max(-1.5,Math.min(1.5,Math.round((+f.dataset.exp+ +b.dataset.d)*10)/10));
 if(a==='temp')f.dataset.temp=Math.max(-20,Math.min(20,+f.dataset.temp+ +b.dataset.d));
 if(a==='pb'){f.dataset.pb=f.dataset.pb==='1'?'0':'1';f.dataset.pbm=f.dataset.pb}
 if(a==='zerar'){f.dataset.exp=0;f.dataset.temp=0;f.dataset.pbm='';f.dataset.pb=f.dataset.pbl}
+if(a==='marcar'){f.classList.toggle('marca');b.textContent=f.classList.contains('marca')?'✔ Pronto':'✂ Marcar área';return}
+if(a==='desmarcar'){f.dataset.areas='';salvaAreas(f);pinta(f);return}
 if(a==='limpar'){var v=b.dataset.l==='1'?'0':'1';b.dataset.l=v;f.dataset.lim=v;b.classList.toggle('on',v==='1');b.setAttribute('aria-pressed',v==='1');b.textContent=v==='1'?'Sim':'Não'}
 mostra(f);salva(f)})})})})();</script>`;

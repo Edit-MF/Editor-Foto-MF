@@ -127,7 +127,7 @@ async function gravarLote(lote) {
     if (!arq) { faltam++; continue; }
     if (!RAW.has(path.extname(arq).toLowerCase())) { jpg++; continue; }
     const editar = f.estrelas === 5 || (lote.incluir3 && f.estrelas === 3);
-    if (editar) revelar.push({ arquivo: arq, nome: f.arquivo, limpar: f.limpar !== 0, exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
+    if (editar) revelar.push({ arquivo: arq, nome: f.arquivo, limpar: f.limpar !== 0, areas: (() => { try { return JSON.parse(f.areas || '[]'); } catch { return []; } })(), exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
     if (!CFG.xmp) continue; // XMP=nao: não escreve nada ao lado dos RAW
     const r = await gravar(arq, f.estrelas, editar, { exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
     estrelas++; if (r.editou) editadas++;
@@ -152,7 +152,8 @@ async function gravarLote(lote) {
       if (!limpeza || !f.limpar) continue;
       await prog(`Limpando: ${k + 1} de ${feitos.length}`, k + 1, feitos.length);
       try {
-        const sug = await limpeza.sugerir(f.jpg);
+        // o que o programa acha sozinho + as áreas que a equipe marcou no site
+        const sug = [...await limpeza.sugerir(f.jpg), ...(f.areas || []).map((caixa) => ({ nome: 'área marcada', caixa }))];
         if (sug.length) { await limpeza.limpar(f.jpg, f.jpg, sug); f.limpezas = 'Tirei: ' + [...new Set(sug.map((x) => x.nome))].join(', '); limpas++; }
       } catch (e) { log('⚠ limpeza de', path.basename(f.jpg), e.message); if (!semLimpeza) semLimpeza = ' · limpeza falhou em algumas fotos: ' + e.message; }
     }

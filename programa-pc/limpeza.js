@@ -20,17 +20,12 @@ const MODELOS = {
 // O que o programa procura sozinho e a confiança mínima de cada um (medido nas fotos do casamento Luiza e Pedro)
 export const PROCURAR = [
   { rotulo: 'a trash can', nome: 'lixeira', min: 0.15 },
-  { rotulo: 'a garbage bin', nome: 'lixeira', min: 0.15 },
+  { rotulo: 'a garbage bin', nome: 'lixeira', min: 0.45 },
   { rotulo: 'a wheelie bin', nome: 'lixeira', min: 0.2 },
   { rotulo: 'an LED video light', nome: 'luz de LED', min: 0.25 },
   { rotulo: 'an LED light panel on a stand', nome: 'luz de LED', min: 0.25 },
   // braço de quem segura a luz/lanterna entrando no quadro: só vale se encostar na borda da foto (nunca apaga braço de quem está no meio)
-  { rotulo: 'an arm holding a flashlight', nome: 'braço com lanterna', min: 0.2, borda: true },
-  { rotulo: 'a hand holding a black flashlight', nome: 'braço com lanterna', min: 0.2, borda: true },
-  { rotulo: 'the shadow of an arm', nome: 'sombra de braço', min: 0.2, borda: true },
-  { rotulo: 'a corner of a building', nome: 'pedaço de construção', min: 0.25, borda: true },
-  { rotulo: 'a person partially cut off by the edge of the frame', nome: 'pessoa cortada na borda', min: 0.3, borda: true },
-  { rotulo: 'a small building with a roof and antenna in the distance', nome: 'construção ao fundo', min: 0.3 },
+  { rotulo: 'an arm holding a flashlight', nome: 'braço com lanterna', min: 0.3, borda: true },
   { rotulo: 'a tripod', nome: 'tripé', min: 0.4 },
   { rotulo: 'a light stand', nome: 'pedestal de luz', min: 0.4 },
   { rotulo: 'yellow and black caution tape', nome: 'fita zebrada', min: 0.2 },
