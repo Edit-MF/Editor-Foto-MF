@@ -29,6 +29,8 @@ export const PROCURAR = [
   { rotulo: 'a hand holding a black flashlight', nome: 'braço com lanterna', min: 0.2, borda: true },
   { rotulo: 'the shadow of an arm', nome: 'sombra de braço', min: 0.2, borda: true },
   { rotulo: 'a corner of a building', nome: 'pedaço de construção', min: 0.25, borda: true },
+  { rotulo: 'a person partially cut off by the edge of the frame', nome: 'pessoa cortada na borda', min: 0.3, borda: true },
+  { rotulo: 'a small building with a roof and antenna in the distance', nome: 'construção ao fundo', min: 0.3 },
   { rotulo: 'a tripod', nome: 'tripé', min: 0.4 },
   { rotulo: 'a light stand', nome: 'pedestal de luz', min: 0.4 },
   { rotulo: 'yellow and black caution tape', nome: 'fita zebrada', min: 0.2 },
