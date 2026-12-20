@@ -114,6 +114,10 @@ ok(q.get('SELECT areas FROM fotos WHERE id=?', fs4[0].id).areas === '[[0.955,0.7
   ok(r.salvas === 1 && pg.text.includes('/galeria/teste-1/Cristo-01.jpg'), 'Galeria de fotos de teste para ver no celular');
   ok((await lucas.get('/galeria/teste-1/slides')).text.includes('/galeria/teste-1/Cristo-01.jpg'), 'Slides da galeria passam sozinhos');
 }
+{
+  const eq = q.get("SELECT id FROM usuarios WHERE papel!='master' AND ativo=1");
+  if (eq) { const r = await lucas.post(`/equipe/${eq.id}/senha`, { senha: 'provisoria-123' }); ok(q.get('SELECT trocar_senha t FROM usuarios WHERE id=?', eq.id).t === 1, 'O master redefine a senha de quem é da equipe'); }
+}
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'pb' });
 ok(q.get('SELECT estilo FROM lotes WHERE id=?', lote.id).estilo === 'pb' && q.get('SELECT pb FROM fotos WHERE id=?', fs4[1].id).pb === null, 'Estilo do lote em Preto e branco vale para todas');
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'cor' });

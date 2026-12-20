@@ -50,7 +50,8 @@ router.get('/equipe', precisaLogin, soMaster, (req, res) => {
 <p class="sub" style="font-size:13px;margin:10px 0 0">A pessoa cria a própria senha no primeiro acesso.</p></div>
 <div class="card"><table><tr><th>Nome</th><th>E-mail</th><th>Acesso</th><th></th></tr>
 ${us.map((u) => html`<tr><td>${u.nome}</td><td>${u.email}</td><td>${u.papel === 'master' ? 'Master' : u.ativo ? 'Equipe' : 'Desativado'}</td>
-<td>${u.papel !== 'master' ? html`<form method="post" action="/equipe/${u.id}/ativo"><button class="btn o xs">${u.ativo ? 'Desativar' : 'Reativar'}</button></form>` : ''}</td></tr>`)}</table></div>
+<td>${u.papel !== 'master' ? html`<div class="row" style="gap:8px;flex-wrap:wrap"><form method="post" action="/equipe/${u.id}/ativo"><button class="btn o xs">${u.ativo ? 'Desativar' : 'Reativar'}</button></form>${u.ativo ? html`<form method="post" action="/equipe/${u.id}/entrar-como"><button class="btn o xs">Entrar como</button></form><form method="post" action="/equipe/${u.id}/senha" class="row" style="gap:6px"><input name="senha" type="text" placeholder="Nova senha provisória" minlength="8" maxlength="80" required style="width:170px"><button class="btn o xs">Redefinir senha</button></form>` : ''}</div>` : ''}</td></tr>`)}</table></div>
+<p class="sub" style="font-size:13px">Como master, você pode entrar na conta de qualquer pessoa da equipe ("Entrar como") ou redefinir a senha dela. Fica registrado quem fez e quando. Para voltar à sua conta, saia e entre de novo.</p>
 <style>.eq-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}</style>`));
 });
 router.post('/equipe', precisaLogin, soMaster, (req, res) => {
@@ -59,6 +60,21 @@ router.post('/equipe', precisaLogin, soMaster, (req, res) => {
   if (erro) return back(res, '/equipe', '', erro);
   q.run('INSERT INTO usuarios(nome, email, senha, trocar_senha) VALUES(?,?,?,1)', nome, email, hashSenha(req.body.senha));
   back(res, '/equipe', `${nome} pode entrar agora.`);
+});
+router.post('/equipe/:id/entrar-como', precisaLogin, soMaster, (req, res) => {
+  const u = q.get("SELECT * FROM usuarios WHERE id=? AND papel!='master' AND ativo=1", Number(req.params.id) || 0);
+  if (!u) return back(res, '/equipe', '', 'Pessoa não encontrada.');
+  console.log(`🔑 ${req.user.email} entrou como ${u.email} em ${new Date().toISOString()}`);
+  entrar(req, res, u); res.redirect('/');
+});
+router.post('/equipe/:id/senha', precisaLogin, soMaster, (req, res) => {
+  const u = q.get("SELECT * FROM usuarios WHERE id=? AND papel!='master'", Number(req.params.id) || 0);
+  if (!u) return back(res, '/equipe', '', 'Pessoa não encontrada.');
+  const erro = senhaFraca(req.body.senha); if (erro) return back(res, '/equipe', '', erro);
+  q.run('UPDATE usuarios SET senha=?, trocar_senha=1 WHERE id=?', hashSenha(req.body.senha), u.id);
+  q.run('DELETE FROM sessoes WHERE usuario_id=?', u.id);
+  console.log(`🔑 ${req.user.email} redefiniu a senha de ${u.email} em ${new Date().toISOString()}`);
+  back(res, '/equipe', `Senha de ${u.nome} redefinida. Ela cria a própria senha no próximo acesso.`);
 });
 router.post('/equipe/:id/ativo', precisaLogin, soMaster, (req, res) => {
   const u = q.get("SELECT * FROM usuarios WHERE id=? AND papel!='master'", Number(req.params.id) || 0);
