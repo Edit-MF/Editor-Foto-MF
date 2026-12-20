@@ -124,6 +124,8 @@ const rank = (v) => { const s = [...v].sort((a, b) => a - b); return (x) => (s.l
 // Dá as estrelas a partir das medidas: { nome, ...medir() } → { estrelas, motivo, grupo, grupo_n }
 // 5 = top (cerca de 1 em cada 4 boas), 3 = talvez, 1 = último caso (fora de foco, luz ruim, repetida sobrando)
 export function darEstrelas(fotos, opts = {}) {
+  // Entrega típica da Monte Filmes: 1.200 a 1.500 fotos de um casamento de ~12 mil (cerca de 11%). alvo = quantas 5 estrelas se quer no total
+  const FRAC = opts.fracao ?? 0.12;
   const PCT5 = opts.pct5 ?? 0.5, SEG = opts.segundos ?? 8, PARECIDA = opts.parecida ?? 64;
   const ok = fotos.filter((f) => !f.erro);
   ok.sort((a, b) => (a.quando != null && b.quando != null ? a.quando - b.quando : 0) || a.ordemNome - b.ordemNome);
@@ -131,8 +133,8 @@ export function darEstrelas(fotos, opts = {}) {
   for (const f of ok) {
     const luzRuim = f.luz < 28 || (f.luz < 45 && f.rostos === 0) ? 'Muito escura ou sem ninguém (foto acidental?)' : f.luz > 232 || f.estourado > 0.3 ? 'Estourada' : '';
     // muito borrada = 1 estrela; só suspeita (neblina, fundo liso, pouca luz) = no máximo 3, para a equipe conferir
-    const tremida = f.nitidez < med * 0.08 ? 'Fora de foco ou tremida' : '';
-    f.foco = !tremida && f.nitidez < med * 0.3;
+    const tremida = f.nitidez < med * 0.15 ? 'Fora de foco ou tremida' : '';
+    f.foco = !tremida && f.nitidez < med * 0.45;
     f.ruim = luzRuim || tremida;
     const pLuz = Math.min(1, Math.abs(f.luz - 120) / 120) * 0.5 + f.estourado + f.escuro * 0.3;
     f.nota = rN(Math.log1p(f.nitidez)) * 0.75 + (1 - Math.min(1, pLuz)) * 0.25;
@@ -156,7 +158,7 @@ export function darEstrelas(fotos, opts = {}) {
     lideres.push(g[0]);
   }
   const boas = lideres.filter((f) => !f.ruim).sort((a, b) => b.nota - a.nota);
-  const n5 = Math.max(1, Math.round(boas.length * PCT5));
+  const n5 = Math.max(1, Math.min(boas.length, opts.alvo ?? (opts.pct5 != null ? Math.round(boas.length * PCT5) : Math.round(ok.length * FRAC))));
   boas.forEach((f, k) => { f.estrelas = k < n5 ? 5 : 3; f.motivo = f.grupo_n > 1 ? `Melhor do grupo de ${f.grupo_n}` : k < n5 ? 'Nítida e com boa luz' : ''; });
   // olhos fechados: nunca reprova (pode ser proposital), só não dá 5 estrelas sem a equipe conferir
   for (const f of ok) if (f.foco && !f.ruim) { if (f.estrelas === 5) f.estrelas = 3; f.motivo = 'Pode estar fora de foco: confira' + (f.motivo ? ` · ${f.motivo.toLowerCase()}` : ''); }
