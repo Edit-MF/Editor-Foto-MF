@@ -1,6 +1,7 @@
 // Programa do Editor de foto Monte Filmes (roda no computador onde está o HD).
 // Fica conversando com o site do Editor: quando a equipe cria um lote, lê a pasta, dá as estrelas e manda as miniaturas;
 // quando a equipe aprova, grava as estrelas e a edição nos arquivos .xmp para o Lightroom. Nunca apaga nem move fotos.
+import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -26,13 +27,34 @@ const saidaDo = (lote, etapa) => (CFG.saida ? pastaSaida(path.join(CFG.saida, lo
 const hora = () => new Date().toLocaleTimeString('pt-BR');
 const log = (...a) => console.log(`[${hora()}]`, ...a);
 
-async function api(caminho, corpo) {
-  const r = await fetch(CFG.portal + '/api/editor' + caminho, {
-    method: corpo ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + CFG.chave, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined,
+// Fala com o site por https (o fetch do Node desiste em 10 s e antivírus que inspeciona HTTPS, como o Avast, demora mais que isso).
+// Espera até 60 s para conectar e tenta 3 vezes se a rede falhar.
+function pedir(url, metodo, headers, corpo) {
+  return new Promise((ok, falha) => {
+    const req = https.request(url, { method: metodo, headers, timeout: 60_000 }, (res) => {
+      const partes = [];
+      res.on('data', (d) => partes.push(d));
+      res.on('end', () => ok({ status: res.statusCode, texto: Buffer.concat(partes).toString('utf8') }));
+    });
+    req.on('timeout', () => req.destroy(new Error('o site demorou demais para responder')));
+    req.on('error', falha);
+    if (corpo) req.write(corpo);
+    req.end();
   });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.erro || `o site respondeu ${r.status}`);
-  return j;
+}
+async function api(caminho, corpo) {
+  const dados = corpo ? JSON.stringify(corpo) : undefined;
+  const headers = { authorization: 'Bearer ' + CFG.chave, 'content-type': 'application/json', ...(dados ? { 'content-length': Buffer.byteLength(dados) } : {}) };
+  let ultimo;
+  for (let t = 0; t < 3; t++) {
+    try {
+      const r = await pedir(CFG.portal + '/api/editor' + caminho, corpo ? 'POST' : 'GET', headers, dados);
+      let j = {}; try { j = JSON.parse(r.texto); } catch {}
+      if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(j.erro || `o site respondeu ${r.status}`), { definitivo: true });
+      return j;
+    } catch (e) { if (e.definitivo) throw e; ultimo = e; await new Promise((f) => setTimeout(f, 2000 * (t + 1))); }
+  }
+  throw new Error('não consegui falar com o site: ' + (ultimo?.message || ultimo));
 }
 
 // Roda `fn` em várias fotos ao mesmo tempo (uma por núcleo do processador)
