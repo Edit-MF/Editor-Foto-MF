@@ -181,5 +181,8 @@ export async function limpar(entrada, saida, areas) {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (m[y * W + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     if (x1 > x0) await preencher(rgb, W, H, m, [x0, y0, x1 + 1, y1 + 1]);
   }
-  await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).withMetadata({ icc: 'srgb' }).jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(saida);
+  // entrada e saída podem ser o mesmo arquivo: grava ao lado e troca, mantendo o EXIF
+  const tmp = saida + '.tmp.jpg';
+  await sharp(entrada).rotate().composite([{ input: rgb, raw: { width: W, height: H, channels: 3 }, left: 0, top: 0 }]).keepExif().keepIccProfile().jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(tmp);
+  await fsp.rename(tmp, saida);
 }

@@ -138,7 +138,10 @@ export async function granular(origem, destino, forca = 1) {
     const d = (ruido[j] - 128) * amp * (peso > 0 ? peso : 0);
     for (let c = 0; c < 3; c++) { const v = data[i + c] + d; data[i + c] = v < 0 ? 0 : v > 255 ? 255 : v; }
   }
-  await sharp(data, { raw: { width: W, height: H, channels: 3 } }).withMetadata({ icc: 'srgb' }).jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(destino);
+  // grava num arquivo ao lado e troca (no Windows o sharp mantém o original aberto) e mantém o EXIF (data, câmera) para ligar a foto ao RAW
+  const tmp = destino + '.tmp.jpg';
+  await sharp(origem).composite([{ input: data, raw: { width: W, height: H, channels: 3 }, left: 0, top: 0 }]).keepExif().keepIccProfile().jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(tmp);
+  await fsp.rename(tmp, destino);
 }
 
 const rodar = (cmd, args) => new Promise((ok, falha) => {
