@@ -12,6 +12,7 @@ import { q, DATA_DIR } from './db.js';
 import { html, raw, dmy, dmyHm, back } from './util.js';
 import { precisaLogin } from './auth.js';
 import { layout } from './layout.js';
+import { criarRecuperacao } from './equipe.js';
 import { entenderBriefing, temClaude } from './briefing.js';
 
 q.exec(`CREATE TABLE IF NOT EXISTS lotes(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, iniciais TEXT DEFAULT '', data_evento TEXT, pasta TEXT NOT NULL,
@@ -517,6 +518,12 @@ api.post('/galeria/:nome', (req, res) => {
     fs.writeFileSync(path.join(dir, arq + '.jpg'), buf); n++;
   }
   res.json({ ok: true, salvas: n });
+});
+// O computador gera um link de recuperação (30 min, uso único) para quem ficou sem entrar; a pessoa cria a própria senha nele
+api.post('/recuperar', (req, res) => {
+  const t = criarRecuperacao(req.body.email);
+  if (!t) return res.status(404).json({ erro: 'Pessoa não encontrada.' });
+  res.json({ ok: true, caminho: `/recuperar/${t}` });
 });
 api.post('/lotes/:id/progresso', (req, res) => {
   const l = loteDe(req, res); if (!l) return;

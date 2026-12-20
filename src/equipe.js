@@ -1,5 +1,6 @@
 // Entrar, sair, trocar senha e a equipe (o master cadastra quem pode usar)
 import express from 'express';
+import crypto from 'node:crypto';
 import { q } from './db.js';
 import { html, back } from './util.js';
 import { layout, simples } from './layout.js';
@@ -22,6 +23,37 @@ router.post('/entrar', (req, res) => {
   if (!u || !confereSenha(req.body.senha, u.senha)) { errou(ip); return res.status(401).send(simples({ query: { erro: 'E-mail ou senha incorretos.' } }, 'Entrar', html`<a class="btn o" href="/entrar" style="width:100%">Tentar de novo</a>`)); }
   acertou(ip); entrar(req, res, u);
   res.redirect(u.trocar_senha ? '/senha' : '/');
+});
+// Recuperar o acesso: o computador gera um link de uso único (30 min) e a pessoa cria a própria senha nele
+q.exec('CREATE TABLE IF NOT EXISTS recuperacoes(token TEXT PRIMARY KEY, usuario_id INTEGER NOT NULL, expira INTEGER NOT NULL)');
+const shaT = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+export function criarRecuperacao(email) {
+  const u = q.get('SELECT * FROM usuarios WHERE email=? AND ativo=1', String(email || '').trim());
+  if (!u) return null;
+  const token = crypto.randomBytes(24).toString('base64url');
+  q.run('DELETE FROM recuperacoes WHERE expira < ? OR usuario_id=?', Date.now(), u.id);
+  q.run('INSERT INTO recuperacoes(token, usuario_id, expira) VALUES(?,?,?)', shaT(token), u.id, Date.now() + 30 * 60e3);
+  console.log(`🔑 link de recuperação criado para ${u.email} em ${new Date().toISOString()}`);
+  return token;
+}
+const recuperacaoDe = (t) => q.get('SELECT * FROM recuperacoes WHERE token=? AND expira>?', shaT(t), Date.now());
+router.get('/recuperar/:token', (req, res) => {
+  if (!recuperacaoDe(req.params.token)) return res.status(404).send(simples(req, 'Link vencido', html`<h1 style="font-size:26px">Link <em>vencido</em></h1><p class="sub">Peça um novo link.</p><a class="btn o" href="/entrar">Entrar</a>`));
+  res.send(simples(req, 'Nova senha', html`<h1 style="font-size:28px">Crie sua <em>senha</em></h1><p class="sub">Use pelo menos 8 caracteres. O link vale uma vez só.</p>
+<form method="post" action="/recuperar/${req.params.token}"><label class="fl" for="n1">Nova senha</label><input id="n1" name="nova" type="password" autocomplete="new-password" required minlength="8" style="margin-bottom:14px">
+<label class="fl" for="n2">Repita a senha</label><input id="n2" name="conf" type="password" autocomplete="new-password" required minlength="8" style="margin-bottom:20px">
+<button class="btn" style="width:100%">Salvar e entrar</button></form>`));
+});
+router.post('/recuperar/:token', (req, res) => {
+  const r = recuperacaoDe(req.params.token); if (!r) return res.status(404).send('Link vencido.');
+  const { nova, conf } = req.body;
+  const erro = senhaFraca(nova) || (nova !== conf ? 'As senhas não são iguais.' : '');
+  if (erro) return back(res, `/recuperar/${req.params.token}`, '', erro);
+  q.run('UPDATE usuarios SET senha=?, trocar_senha=0 WHERE id=?', hashSenha(nova), r.usuario_id);
+  q.run('DELETE FROM recuperacoes WHERE usuario_id=?', r.usuario_id);
+  q.run('DELETE FROM sessoes WHERE usuario_id=?', r.usuario_id);
+  entrar(req, res, q.get('SELECT * FROM usuarios WHERE id=?', r.usuario_id));
+  res.redirect('/');
 });
 router.post('/sair', (req, res) => { sair(req, res); res.redirect('/entrar'); });
 
