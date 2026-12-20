@@ -107,6 +107,12 @@ ok(q.get('SELECT areas FROM fotos WHERE id=?', fs4[0].id).areas === '[[0.955,0.7
   const c = coresDoLote(lote.id);
   ok(c.size > 0 && [...c.values()].every((v) => ['', 'verde', 'azul', 'amarelo', 'roxo', 'vermelho'].includes(v)) && COR_LR.roxo === 'Purple', 'Cada foto recebe uma cor (verde, azul, amarelo, roxo, vermelho)');
 }
+{
+  const jpg = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAA//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64').toString('base64');
+  const r = await api('/galeria/teste-1', { fotos: [{ nome: 'Cristo-01', base64: jpg }, { nome: 'ruim', base64: 'AAAA' }] });
+  const pg = await lucas.get('/galeria/teste-1');
+  ok(r.salvas === 1 && pg.text.includes('/galeria/teste-1/Cristo-01.jpg'), 'Galeria de fotos de teste para ver no celular');
+}
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'pb' });
 ok(q.get('SELECT estilo FROM lotes WHERE id=?', lote.id).estilo === 'pb' && q.get('SELECT pb FROM fotos WHERE id=?', fs4[1].id).pb === null, 'Estilo do lote em Preto e branco vale para todas');
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'cor' });

@@ -330,6 +330,19 @@ ${['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.stat
 ${raw(CSS)}${raw(JS)}`));
 });
 
+router.get('/galeria/:nome', (req, res, next) => {
+  const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
+  if (!nome || !fs.existsSync(dir)) return next();
+  const arqs = fs.readdirSync(dir).filter((a) => /\.jpg$/.test(a)).sort();
+  res.send(layout(req, 'lotes', `Galeria ${nome}`, html`<h1>Galeria <em>${nome}</em></h1><p class="sub">Toque numa foto para abrir em tamanho grande. Segure para salvar.</p>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px">${arqs.map((a) => html`<a href="/galeria/${nome}/${a}"><img src="/galeria/${nome}/${a}" alt="${a}" loading="lazy" style="width:100%;border-radius:8px;display:block"></a>`)}</div>`));
+});
+router.get('/galeria/:nome/:arq', (req, res, next) => {
+  const nome = nomeG(req.params.nome), arq = String(req.params.arq);
+  if (!nome || !/^[\w-]+\.jpg$/.test(arq)) return next();
+  const f = path.join(GALERIA, nome, arq); if (!fs.existsSync(f)) return next();
+  res.set('Cache-Control', 'private, max-age=3600').type('jpg').sendFile(f);
+});
 router.get('/mini/:id', (req, res, next) => {
   const x = q.get('SELECT thumb, depois, depois_pb, final FROM fotos WHERE id=?', Number(req.params.id) || 0);
   const t = req.query.v === 'final' ? x?.final : req.query.v === 'depois' ? x?.depois : req.query.v === 'pb' ? x?.depois_pb : x?.thumb;
@@ -471,6 +484,20 @@ api.get('/trabalho', (_req, res) => {
   res.json({ analisar, gravar, entregar });
 });
 
+// Galeria de fotos de teste (o computador manda JPG leves; a equipe vê no celular em /galeria/<nome>)
+const GALERIA = path.join(DATA_DIR, 'galeria');
+const nomeG = (v) => String(v || '').replace(/[^\w-]/g, '').slice(0, 40);
+api.post('/galeria/:nome', (req, res) => {
+  const nome = nomeG(req.params.nome); if (!nome) return res.status(400).json({ erro: 'Nome inválido.' });
+  const dir = path.join(GALERIA, nome); fs.mkdirSync(dir, { recursive: true });
+  let n = 0;
+  for (const f of (Array.isArray(req.body.fotos) ? req.body.fotos.slice(0, 20) : [])) {
+    const arq = nomeG(f.nome); const buf = typeof f.base64 === 'string' ? Buffer.from(f.base64, 'base64') : null;
+    if (!arq || !buf || buf[0] !== 0xff || buf[1] !== 0xd8 || buf.length > 8_000_000) continue;
+    fs.writeFileSync(path.join(dir, arq + '.jpg'), buf); n++;
+  }
+  res.json({ ok: true, salvas: n });
+});
 api.post('/lotes/:id/progresso', (req, res) => {
   const l = loteDe(req, res); if (!l) return;
   const st = ['analisando', 'selecao', 'revisao', 'entregue', 'pronto', 'erro'].includes(req.body.status) ? req.body.status : l.status;
