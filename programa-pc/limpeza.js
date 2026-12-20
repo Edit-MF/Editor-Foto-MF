@@ -7,6 +7,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+sharp.cache(false); // no Windows o cache do sharp segura o arquivo aberto e impede de trocá-lo
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 export const PASTA_MODELOS = process.env.MF_MODELOS || path.join(aqui, 'modelos');
@@ -183,6 +184,6 @@ export async function limpar(entrada, saida, areas) {
   }
   // entrada e saída podem ser o mesmo arquivo: grava ao lado e troca, mantendo o EXIF
   const tmp = saida + '.tmp.jpg';
-  await sharp(entrada).rotate().composite([{ input: rgb, raw: { width: W, height: H, channels: 3 }, left: 0, top: 0 }]).keepExif().keepIccProfile().jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(tmp);
+  await sharp(await fsp.readFile(entrada)).rotate().composite([{ input: rgb, raw: { width: W, height: H, channels: 3 }, left: 0, top: 0 }]).keepExif().keepIccProfile().jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(tmp);
   await fsp.rename(tmp, saida);
 }

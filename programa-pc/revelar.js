@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
+sharp.cache(false); // no Windows o cache do sharp segura o arquivo aberto e impede de trocá-lo
 import { previas } from './analise.js';
 import { anguloParaEndireitar } from './nivelar.js';
 
@@ -140,7 +141,7 @@ export async function granular(origem, destino, forca = 1) {
   }
   // grava num arquivo ao lado e troca (no Windows o sharp mantém o original aberto) e mantém o EXIF (data, câmera) para ligar a foto ao RAW
   const tmp = destino + '.tmp.jpg';
-  await sharp(origem).composite([{ input: data, raw: { width: W, height: H, channels: 3 }, left: 0, top: 0 }]).keepExif().keepIccProfile().jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(tmp);
+  await sharp(await fsp.readFile(origem)).composite([{ input: data, raw: { width: W, height: H, channels: 3 }, left: 0, top: 0 }]).keepExif().keepIccProfile().jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(tmp);
   await fsp.rename(tmp, destino);
 }
 
