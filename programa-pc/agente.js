@@ -153,7 +153,7 @@ async function gravarLote(lote) {
       await prog(`Limpando: ${k + 1} de ${feitos.length}`, k + 1, feitos.length);
       try {
         // o que o programa acha sozinho + as áreas que a equipe marcou no site
-        const sug = [...await limpeza.sugerir(f.jpg), ...(f.areas || []).map((caixa) => ({ nome: 'área marcada', caixa }))];
+        const sug = [...await limpeza.sugerir(f.jpg), ...(f.areas || []).map((caixa) => ({ nome: 'área marcada', caixa, exata: false }))];
         if (sug.length) { await limpeza.limpar(f.jpg, f.jpg, sug); f.limpezas = 'Tirei: ' + [...new Set(sug.map((x) => x.nome))].join(', '); limpas++; }
       } catch (e) { log('⚠ limpeza de', path.basename(f.jpg), e.message); if (!semLimpeza) semLimpeza = ' · limpeza falhou em algumas fotos: ' + e.message; }
     }
