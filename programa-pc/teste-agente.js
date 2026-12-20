@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { listarFotos, medir, darEstrelas, maiorPrevia } from './analise.js';
-import { gravar, xmpAtualizado, sidecarDe } from './xmp.js';
+import { gravar, xmpAtualizado, xmpNovo, sidecarDe } from './xmp.js';
 import { segundosDe, atraso, prepararCameras, sincronizar } from './sincronizar.js';
 
 let falhas = 0;
@@ -108,6 +108,12 @@ ok(atraso(T(15, 40, 0), '15:42:10') === 130000 && atraso(T(0, 5), '23:55') === -
   await sharp(Buffer.from(svg)).jpeg().toFile(path.join(d, 'reta.jpg'));
   const g = await medirInclinacao(path.join(d, 'torta.jpg'));
   ok(g < -1.5 && g > -2.8 && (await medirInclinacao(path.join(d, 'reta.jpg'))) === 0, 'Acha o horizonte torto (2°) e não mexe na foto reta');
+}
+
+{
+  const n = xmpNovo(5, false, { cor: 'Green' });
+  const u = xmpAtualizado('<x:xmpmeta><rdf:RDF><rdf:Description xmp:Rating="1" xmp:Label="Red"></rdf:Description></rdf:RDF></x:xmpmeta>', 3, false, { cor: 'Purple' }).texto;
+  ok(/xmp:Label="Green"/.test(n) && /xmp:Label="Purple"/.test(u) && !/Red/.test(u), 'A cor vai para o .xmp (etiqueta do Lightroom)');
 }
 
 console.log(falhas ? `\n${falhas} teste(s) falharam` : '\nTodos os testes do programa passaram ✔');

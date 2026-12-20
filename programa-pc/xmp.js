@@ -44,7 +44,7 @@ export function xmpNovo(estrelas, editar, ajustes) {
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
     xmlns:xmp="http://ns.adobe.com/xap/1.0/"${editar ? '\n    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"' : ''}
-   xmp:Rating="${estrelas}"${ed ? attrs(ed, 'crs') : ''}>${editar ? `
+   xmp:Rating="${estrelas}"${ajustes?.cor ? `\n   xmp:Label="${ajustes.cor}"` : ''}${ed ? attrs(ed, 'crs') : ''}>${editar ? `
    <crs:ToneCurvePV2012>
     <rdf:Seq>
 ${CURVA.map((p) => `     <rdf:li>${p}</rdf:li>`).join('\n')}
@@ -62,6 +62,11 @@ export function xmpAtualizado(txt, estrelas, editar, ajustes) {
   if (/xmp:Rating="[^"]*"/.test(s)) s = s.replace(/xmp:Rating="[^"]*"/, `xmp:Rating="${estrelas}"`);
   else if (/<xmp:Rating>[^<]*<\/xmp:Rating>/.test(s)) s = s.replace(/<xmp:Rating>[^<]*<\/xmp:Rating>/, `<xmp:Rating>${estrelas}</xmp:Rating>`);
   else { const ns = /xmlns:xmp=/.test(s) ? '' : ' xmlns:xmp="http://ns.adobe.com/xap/1.0/"'; s = s.replace(/<rdf:Description\b/, `<rdf:Description${ns} xmp:Rating="${estrelas}"`); }
+  if (ajustes?.cor) {
+    if (/xmp:Label="[^"]*"/.test(s)) s = s.replace(/xmp:Label="[^"]*"/, `xmp:Label="${ajustes.cor}"`);
+    else if (/<xmp:Label>[^<]*<\/xmp:Label>/.test(s)) s = s.replace(/<xmp:Label>[^<]*<\/xmp:Label>/, `<xmp:Label>${ajustes.cor}</xmp:Label>`);
+    else s = s.replace(/xmp:Rating="/, `xmp:Label="${ajustes.cor}" xmp:Rating="`);
+  }
   const temEdicao = /crs:HasSettings="True"|crs:Exposure2012/.test(s);
   if (editar && !temEdicao) {
     const ns = /xmlns:crs=/.test(s) ? '' : '\n    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"';

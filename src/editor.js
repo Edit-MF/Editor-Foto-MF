@@ -63,6 +63,31 @@ const contagem = (lid, cam = '') => {
   const r = q.get(`SELECT COUNT(*) n, SUM(estrelas=5) c5, SUM(estrelas=3) c3, SUM(estrelas=1) c1, SUM(grupo_n>1) rep FROM fotos WHERE lote_id=?${cam ? ' AND camera=?' : ''}`, ...(cam ? [lid, cam] : [lid])) || {};
   return { n: r.n || 0, 5: r.c5 || 0, 3: r.c3 || 0, 1: r.c1 || 0, rep: r.rep || 0 };
 };
+// Cor de cada foto, como no Aftershoot/Lightroom: verde = prêmio (5★), azul = selecionada ok, amarelo = repetida, roxo = olhos fechados, vermelho = borrada.
+// Grupo com mais de 5 fechadas (ou borradas): 2 delas viram selecionadas, porque podem ser fotos importantes ou artísticas.
+const CORES_HEX = { verde: '#3fb950', azul: '#4493f8', amarelo: '#e3b341', roxo: '#a371f7', vermelho: '#f85149' };
+export const COR_LR = { verde: 'Green', azul: 'Blue', amarelo: 'Yellow', roxo: 'Purple', vermelho: 'Red' };
+export function coresDoLote(lid) {
+  const fs = q.all('SELECT id, arquivo, estrelas, motivo, grupo, ordem FROM fotos WHERE lote_id=? ORDER BY ordem', lid);
+  const cor = new Map(), grupos = new Map();
+  for (const f of fs) {
+    const m = f.motivo || '';
+    const base = /fora de foco|tremida|borrad/i.test(m) ? 'vermelho' : /olhos fechados/i.test(m) ? 'roxo' : /repetida de/i.test(m) ? 'amarelo' : f.estrelas === 5 ? 'verde' : f.estrelas === 3 ? 'azul' : '';
+    cor.set(f.id, base);
+    if (f.grupo) (grupos.get(f.grupo) || grupos.set(f.grupo, []).get(f.grupo)).push(f);
+  }
+  for (const g of grupos.values()) {
+    for (const defeito of ['vermelho', 'roxo']) {
+      const l = g.filter((f) => cor.get(f.id) === defeito);
+      if (l.length > 5) l.slice(0, 2).forEach((f) => cor.set(f.id, 'verde'));
+    }
+    // grupo de repetidas: pelo menos 2 selecionadas (a melhor em verde/azul e a primeira repetida sem defeito em azul)
+    if (g.length > 1 && g.filter((f) => ['verde', 'azul'].includes(cor.get(f.id))).length < 2) {
+      const prox = g.find((f) => cor.get(f.id) === 'amarelo'); if (prox) cor.set(prox.id, 'azul');
+    }
+  }
+  return cor;
+}
 // Quais fotos entram na edição: as de 5 estrelas, e as de 3 se a equipe pediu
 const naEdicao = (l) => `lote_id=${Number(l.id)} AND (estrelas=5${l.incluir3 ? ' OR estrelas=3' : ''})`;
 const mudavel = (l) => !['aprovado', 'entregar'].includes(l.status);
@@ -280,6 +305,7 @@ router.get('/lote/:id', (req, res, next) => {
   const pct = l.total ? Math.round((100 * l.analisadas) / l.total) : 0, trava = !mudavel(l);
   const url = (o) => `/lote/${l.id}?f=${o.f ?? f}${(o.cam ?? cam) ? '&cam=' + encodeURIComponent(o.cam ?? cam) : ''}${o.p > 1 ? '&p=' + o.p : ''}`;
   const tot = contagem(l.id);
+  const cores = coresDoLote(l.id);
   res.send(layout(req, 'lotes', l.nome, html`
 ${topo(l, l.status === 'aguardando' || l.status === 'analisando' ? raw('Olhando foto <em>por foto.</em>') : raw('Sua seleção, <em>em estrelas.</em>'))}
 ${passos(l, 'selecao')}
@@ -292,7 +318,7 @@ ${cams.filter((x) => x.camera).length > 1 ? html`<nav class="ed-cam-tabs" aria-l
 <p class="sub" style="font-size:12px;margin:0 0 12px">${trava ? 'O computador está gravando. Dá para mudar de novo quando terminar.' : 'Toque nas estrelas para mudar. 5 = top, 3 = talvez, 1 = último caso.'}</p>
 <div class="ed-grid">${fotos.map((x) => html`<figure class="ed-f${x.estrelas === 1 ? ' fraca' : ''}" id="f${x.id}">
 <img src="/mini/${x.id}" alt="${x.arquivo}" loading="lazy" width="${x.w || 300}" height="${x.h || 200}">
-<figcaption><div class="ed-nm">${x.arquivo}</div>${x.motivo ? html`<div class="ed-mot">${x.motivo}</div>` : ''}
+<figcaption><div class="ed-nm">${cores.get(x.id) ? html`<i class="cor-p" style="background:${CORES_HEX[cores.get(x.id)]}" title="${cores.get(x.id)}"></i>` : ''}${x.arquivo}</div>${x.motivo ? html`<div class="ed-mot">${x.motivo}</div>` : ''}
 <form method="post" action="/foto/${x.id}" class="ed-rate" data-sl>${[5, 3, 1].map((n) => html`<button name="estrelas" value="${n}" class="${x.estrelas === n ? 'on' : ''}" aria-pressed="${x.estrelas === n ? 'true' : 'false'}"${trava ? raw(' disabled') : ''}>${n} ★</button>`)}<input type="hidden" name="volta" value="${url({ p: pg })}#f${x.id}"></form>
 </figcaption></figure>`)}</div>
 ${nFiltro > POR_PAG ? html`<div class="row" style="justify-content:center;margin:18px 0">${pg > 1 ? html`<a class="btn o xs" href="${url({ p: pg - 1 })}">← Anteriores</a>` : ''}<span class="sub">Página ${pg} de ${Math.ceil(nFiltro / POR_PAG)}</span>${pg * POR_PAG < nFiltro ? html`<a class="btn o xs" href="${url({ p: pg + 1 })}">Próximas →</a>` : ''}</div>` : ''}
@@ -438,7 +464,7 @@ api.get('/trabalho', (_req, res) => {
     .map(({ detalhes, ...l }) => { const d = detalhesDe({ detalhes }); return { ...l, cameras: d.cameras, pastas: d.pastas }; });
   const lote = (l) => ({
     id: l.id, nome: l.nome, iniciais: l.iniciais, pasta: l.pasta, pastas: detalhesDe(l).pastas, etapa: l.etapa, incluir3: l.incluir3, estilo: l.estilo, data_evento: l.data_evento, pasta_drive: nomePasta(l),
-    fotos: q.all('SELECT arquivo, estrelas, ordem, exp, temp, pb, limpar, areas FROM fotos WHERE lote_id=? ORDER BY ordem', l.id),
+    fotos: (() => { const cores = coresDoLote(l.id); return q.all('SELECT id, arquivo, estrelas, ordem, exp, temp, pb, limpar, areas FROM fotos WHERE lote_id=? ORDER BY ordem', l.id).map(({ id, ...f }) => ({ ...f, cor: COR_LR[cores.get(id)] || '' })); })(),
   });
   const gravar = q.all("SELECT * FROM lotes WHERE status='aprovado' ORDER BY id").map(lote);
   const entregar = q.all("SELECT * FROM lotes WHERE status='entregar' ORDER BY id").map(lote);
@@ -530,6 +556,7 @@ button:disabled{cursor:default;opacity:.55}
 .ed-acao{margin-top:22px}.ed-et{display:flex;flex-wrap:wrap}.ed-et input{position:absolute;opacity:0;pointer-events:none}.ed-et .chip{cursor:pointer}
 .ed-estilo{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}.ed-estilo h2{margin-bottom:4px}.ed-estilo .chip{margin-bottom:0}
 /* antes e depois */
+.cor-p{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
 .cmp{position:relative;overflow:hidden;touch-action:pan-y}
 .cmp-d{position:absolute;inset:0;clip-path:inset(0 0 0 var(--x))}.cmp-d img{height:100%}
 .cmp-d .tint{position:absolute;inset:0;mix-blend-mode:soft-light;pointer-events:none;opacity:0}
