@@ -331,6 +331,21 @@ ${['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.stat
 ${raw(CSS)}${raw(JS)}`));
 });
 
+// Galerias: uma pasta por álbum. O nome "casal--album" agrupa os álbuns de cada casal (ex.: luiza-e-pedro--cristo)
+const bonito = (n) => String(n).replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+router.get('/galerias', (req, res) => {
+  const nomes = fs.existsSync(GALERIA) ? fs.readdirSync(GALERIA).filter((n) => fs.statSync(path.join(GALERIA, n)).isDirectory()).sort() : [];
+  const casais = new Map();
+  for (const n of nomes) {
+    const [casal, album] = n.includes('--') ? n.split('--') : [n, ''];
+    const fs2 = fs.readdirSync(path.join(GALERIA, n)).filter((a) => /\.jpg$/.test(a)).sort();
+    if (!fs2.length) continue;
+    (casais.get(casal) || casais.set(casal, []).get(casal)).push({ n, album, qtd: fs2.length, capa: fs2[0] });
+  }
+  res.send(layout(req, 'galerias', 'Galerias', html`<div class="eyebrow">Galerias</div><h1>Uma galeria <em>por casal.</em></h1>
+${casais.size ? [...casais].map(([casal, albuns]) => html`<div class="card" style="margin:14px 0"><h2>${bonito(casal)}</h2>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px">${albuns.map((a) => html`<a href="/galeria/${a.n}" style="text-decoration:none;color:inherit"><img src="/galeria/${a.n}/${a.capa.replace('.jpg', '')}.jpg" alt="" loading="lazy" style="width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:8px;display:block"><div style="margin-top:6px"><b>${a.album ? bonito(a.album) : 'Fotos'}</b> <span class="sub">${a.qtd} fotos</span></div></a>`)}</div></div>`) : html`<p class="sub">Ainda não há galerias.</p>`}`));
+});
 router.get('/galeria/:nome', (req, res, next) => {
   const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
   if (!nome || !fs.existsSync(dir)) return next();

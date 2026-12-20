@@ -14,7 +14,7 @@ document.querySelectorAll('form[data-confirm]').forEach(function(f){f.addEventLi
 
 export const layout = (req, aba, titulo, corpo) => html`${head(titulo)}<body>
 <header class="topo"><a class="marca" href="/"><span class="lg"><img class="lg-d" src="/logo-gold.png" alt="Monte Filmes"><img class="lg-c" src="/logo-dark.png" alt="Monte Filmes"></span><span class="mt">Monte Filmes<small>Editor de foto</small></span></a>
-<nav class="nav" aria-label="Menu"><a href="/" class="${aba === 'lotes' ? 'on' : ''}">Lotes</a>${req.user.papel === 'master' ? html`<a href="/equipe" class="${aba === 'equipe' ? 'on' : ''}">Equipe</a>` : ''}</nav>
+<nav class="nav" aria-label="Menu"><a href="/" class="${aba === 'lotes' ? 'on' : ''}">Lotes</a><a href="/galerias" class="${aba === 'galerias' ? 'on' : ''}">Galerias</a>${req.user.papel === 'master' ? html`<a href="/equipe" class="${aba === 'equipe' ? 'on' : ''}">Equipe</a>` : ''}</nav>
 <div class="tt" aria-label="Tema"><button class="e" data-t="escuro" title="Escuro" aria-label="Tema escuro"></button><button class="g" data-t="gold" title="Gold" aria-label="Tema gold"></button><button class="c" data-t="light" title="Claro" aria-label="Tema claro"></button></div>
 <div class="eu"><span class="av" title="${req.user.nome}">${String(req.user.nome || '?').trim().charAt(0).toUpperCase()}</span><form method="post" action="/sair"><button class="btn o xs">Sair</button></form></div></header>
 <main class="main">${avisos(req)}${corpo}</main>${raw(TROCA)}</body></html>`.toString();

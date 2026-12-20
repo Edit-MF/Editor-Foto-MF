@@ -112,6 +112,7 @@ ok(q.get('SELECT areas FROM fotos WHERE id=?', fs4[0].id).areas === '[[0.955,0.7
   const r = await api('/galeria/teste-1', { fotos: [{ nome: 'Cristo-01', base64: jpg }, { nome: 'ruim', base64: 'AAAA' }] });
   const pg = await lucas.get('/galeria/teste-1');
   ok(r.salvas === 1 && pg.text.includes('/galeria/teste-1/Cristo-01.jpg'), 'Galeria de fotos de teste para ver no celular');
+  ok((await lucas.get('/galerias')).text.includes('/galeria/teste-1'), 'A área Galerias lista os álbuns de cada casal');
   ok((await lucas.get('/galeria/teste-1/slides')).text.includes('/galeria/teste-1/Cristo-01.jpg'), 'Slides da galeria passam sozinhos');
 }
 {
