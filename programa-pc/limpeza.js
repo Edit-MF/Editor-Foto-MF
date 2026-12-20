@@ -27,6 +27,8 @@ export const PROCURAR = [
   // braço de quem segura a luz/lanterna entrando no quadro: só vale se encostar na borda da foto (nunca apaga braço de quem está no meio)
   { rotulo: 'an arm holding a flashlight', nome: 'braço com lanterna', min: 0.2, borda: true },
   { rotulo: 'a hand holding a black flashlight', nome: 'braço com lanterna', min: 0.2, borda: true },
+  { rotulo: 'the shadow of an arm', nome: 'sombra de braço', min: 0.2, borda: true },
+  { rotulo: 'a corner of a building', nome: 'pedaço de construção', min: 0.25, borda: true },
   { rotulo: 'a tripod', nome: 'tripé', min: 0.4 },
   { rotulo: 'a light stand', nome: 'pedestal de luz', min: 0.4 },
   { rotulo: 'yellow and black caution tape', nome: 'fita zebrada', min: 0.2 },
