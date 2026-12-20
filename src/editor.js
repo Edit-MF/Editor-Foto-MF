@@ -523,6 +523,12 @@ api.get('/trabalho', (_req, res) => {
 // Galeria de fotos de teste (o computador manda JPG leves; a equipe vê no celular em /galeria/<nome>)
 const GALERIA = path.join(DATA_DIR, 'galeria');
 const nomeG = (v) => String(v || '').replace(/[^\w-]/g, '').slice(0, 40);
+api.delete('/galeria/:nome', (req, res) => {
+  const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
+  if (!nome || !fs.existsSync(dir)) return res.status(404).json({ erro: 'Galeria não encontrada.' });
+  fs.rmSync(dir, { recursive: true, force: true });
+  res.json({ ok: true });
+});
 api.post('/galeria/:nome', (req, res) => {
   const nome = nomeG(req.params.nome); if (!nome) return res.status(400).json({ erro: 'Nome inválido.' });
   const dir = path.join(GALERIA, nome); fs.mkdirSync(dir, { recursive: true });

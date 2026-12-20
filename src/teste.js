@@ -114,6 +114,8 @@ ok(q.get('SELECT areas FROM fotos WHERE id=?', fs4[0].id).areas === '[[0.955,0.7
   ok(r.salvas === 1 && pg.text.includes('/galeria/teste-1/Cristo-01.jpg'), 'Galeria de fotos de teste para ver no celular');
   ok((await lucas.get('/galerias')).text.includes('/galeria/teste-1'), 'A área Galerias lista os álbuns de cada casal');
   ok((await lucas.get('/galeria/teste-1/slides')).text.includes('/galeria/teste-1/Cristo-01.jpg'), 'Slides da galeria passam sozinhos');
+  const apagou = await fetch(base + '/api/editor/galeria/teste-1', { method: 'DELETE', headers: { authorization: 'Bearer ' + chave } }).then((x) => x.json());
+  ok(apagou.ok && (await lucas.get('/galeria/teste-1')).status === 404, 'Apagar uma galeria');
 }
 {
   const eq = q.get("SELECT id FROM usuarios WHERE papel!='master' AND ativo=1");
