@@ -97,5 +97,18 @@ ok(atraso(T(15, 40, 0), '15:42:10') === 130000 && atraso(T(0, 5), '23:55') === -
   ok(/Drone: não achei a foto do relógio/.test(r.join()) && /Ju: 2 fotos, adiantei 1 h/.test(r.join()), 'Avisa a câmera sem foto do relógio e quanto ajustou');
 }
 
+{
+  const { perfil } = await import('./revelar.js');
+  const { medirInclinacao } = await import('./revelar.js');
+  ok(/\[Rotation\]\nDegree=-2\.0/.test(perfil({ giro: -2 })) && /AutoFill=true/.test(perfil({ giro: -2 })), 'Foto torta: o perfil gira e preenche as bordas');
+  ok(!/\[Rotation\]/.test(perfil({ giro: 0.1 })), 'Foto reta fica sem giro');
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000"><rect width="1600" height="1000" fill="#889"/><rect y="500" width="1600" height="500" fill="#343"/><rect x="200" y="100" width="60" height="500" fill="#eee"/><rect x="1100" y="150" width="80" height="450" fill="#222"/></svg>';
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-niv-'));
+  await sharp(Buffer.from(svg)).rotate(2, { background: '#889' }).jpeg().toFile(path.join(d, 'torta.jpg'));
+  await sharp(Buffer.from(svg)).jpeg().toFile(path.join(d, 'reta.jpg'));
+  const g = await medirInclinacao(path.join(d, 'torta.jpg'));
+  ok(g < -1.5 && g > -2.8 && (await medirInclinacao(path.join(d, 'reta.jpg'))) === 0, 'Acha o horizonte torto (2°) e não mexe na foto reta');
+}
+
 console.log(falhas ? `\n${falhas} teste(s) falharam` : '\nTodos os testes do programa passaram ✔');
 process.exit(falhas ? 1 : 0);

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
 import { previas } from './analise.js';
+import { anguloParaEndireitar } from './nivelar.js';
 
 // Tamanho do lado maior em cada etapa (medido na entrega do casamento N&F)
 export const LADO = { previa: 4000, completa: 4500 };
@@ -53,6 +54,18 @@ export async function medirCena(arquivo) {
   } catch { return null; }
 }
 
+// Mede quantos graus a foto está torta (horizonte, prédios, colunas) na prévia da câmera. 0 = deixa como está.
+// O medidor lê uns 15% a menos que o real, então compensa. No RawTherapee, Degree positivo gira no sentido anti-horário.
+export async function medirInclinacao(arquivo) {
+  try {
+    const buf = await fsp.readFile(arquivo);
+    const p = /\.jpe?g$/i.test(arquivo) ? buf : previas(buf)[0];
+    if (!p) return 0;
+    const r = await anguloParaEndireitar(p);
+    return Math.round(-r.graus * 1.15 * 10) / 10 || 0;
+  } catch { return 0; }
+}
+
 // Ganhos de cor por canal: luz quente (interna) é puxada para perto do neutro, mantendo um pouco do clima; luz de dia ganha só um leve calor
 // interna: quanto tirar do amarelo na luz quente (0 = deixa como a câmera, 1 = quase neutro)
 // Regra do estilo Monte Filmes. interna: null = automático pela cor da luz. Externa: saturação -12 (opção B, "mais suave", escolhida pelo Lucas)
@@ -72,7 +85,7 @@ const ganho = (g) => (Math.abs(g - 1) < 0.003 ? '0;' : g < 1 ? `1;0;0;0.5;${(0.5
   : `1;0;0;0.25;${(0.25 * g).toFixed(4)};0.5;${Math.min(0.96, 0.5 * g).toFixed(4)};1;1;`);
 
 // Perfil .pp3 do estilo Monte Filmes. exp: luz em stops (-2 a +2). temp: cor de -30 (fria) a +30 (quente). pb: preto e branco.
-export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena = null, interna = ESTILO.interna, saturacao = ESTILO.saturacao } = {}) {
+export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena = null, interna = ESTILO.interna, saturacao = ESTILO.saturacao, giro = 0 } = {}) {
   const luz = Math.max(-2, Math.min(2, Number(exp) || 0)), cor = Math.max(-30, Math.min(30, Number(temp) || 0));
   const gn = ganhos(cena, cor, interna);
   const linhas = [
@@ -87,6 +100,7 @@ export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena
     `rCurve=${pb ? '0;' : ganho(gn.r)}`, 'gCurve=0;', `bCurve=${pb ? '0;' : ganho(gn.b)}`, '',
     // verdes contidos (canal verde da saturação por cor do HSV)
     '[HSV Equalizer]', 'Enabled=true', 'HCurve=0;', `SCurve=${pb ? '0;' : '1;0.0;0.50;0.35;0.35;0.2;0.50;0.35;0.35;0.36;0.38;0.35;0.35;0.48;0.40;0.35;0.35;0.62;0.50;0.35;0.35;'}`, 'VCurve=0;', '',
+    ...(Math.abs(giro) >= 0.3 ? ['[Rotation]', `Degree=${Number(giro).toFixed(1)}`, '', '[Common Properties for Transformations]', 'AutoFill=true', ''] : []),
     '[Sharpening]', 'Enabled=true', 'Method=usm', 'Radius=0.5', 'Amount=90', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', '',
     '[PCVignette]', 'Enabled=true', 'Strength=-0.25', 'Feather=70', 'Roundness=50', '',
     '[Resize]', 'Enabled=true', 'Scale=1', 'AppliesTo=Cropped area', 'Method=Lanczos', 'DataSpecified=4', `Width=${lado}`, `Height=${lado}`, `LongEdge=${lado}`, `ShortEdge=${lado}`, 'AllowUpscaling=false', '',
@@ -134,7 +148,8 @@ export async function revelar(cli, arquivo, destino, ajustes = {}) {
   try {
     const pp3 = path.join(pasta, 'monte-filmes.pp3');
     const cena = ajustes.cena !== undefined ? ajustes.cena : await medirCena(arquivo);
-    await fsp.writeFile(pp3, perfil({ ...ajustes, cena }));
+    const giro = ajustes.giro !== undefined ? ajustes.giro : await medirInclinacao(arquivo);
+    await fsp.writeFile(pp3, perfil({ ...ajustes, cena, giro }));
     const tmp = path.join(pasta, 'saida.jpg');
     // -d: perfil padrão por baixo, -p: estilo Monte Filmes por cima, -j92: qualidade 92, -Y: sobrescreve, -c: arquivo (sempre por último)
     await rodar(cli, ['-q', '-Y', '-d', '-p', pp3, '-o', tmp, '-j92', '-js3', '-c', arquivo]);

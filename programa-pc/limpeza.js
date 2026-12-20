@@ -20,6 +20,10 @@ const MODELOS = {
 // O que o programa procura sozinho e a confiança mínima de cada um (medido nas fotos do casamento Luiza e Pedro)
 export const PROCURAR = [
   { rotulo: 'a trash can', nome: 'lixeira', min: 0.15 },
+  { rotulo: 'a garbage bin', nome: 'lixeira', min: 0.15 },
+  { rotulo: 'a wheelie bin', nome: 'lixeira', min: 0.2 },
+  { rotulo: 'an LED video light', nome: 'luz de LED', min: 0.25 },
+  { rotulo: 'an LED light panel on a stand', nome: 'luz de LED', min: 0.25 },
   { rotulo: 'a tripod', nome: 'tripé', min: 0.4 },
   { rotulo: 'a light stand', nome: 'pedestal de luz', min: 0.4 },
   { rotulo: 'yellow and black caution tape', nome: 'fita zebrada', min: 0.2 },
@@ -86,7 +90,7 @@ export async function sugerir(jpg) {
   }
   // objetos finos (tripé, pedestal) e lixeiras saem melhor apagando a caixa toda, com uma pequena folga
   // tripé e pedestal: sobe um pouco a caixa para levar junto a câmera ou a luz que fica em cima
-  return out.map((o) => ({ ...o, exata: false, caixa: [o.caixa[0] - 0.01, o.caixa[1] - (/tripé|pedestal/.test(o.nome) ? 0.08 : 0.01), o.caixa[2] + 0.01, o.caixa[3] + 0.01].map((v) => Math.max(0, Math.min(1, v))) }));
+  return out.map((o) => ({ ...o, exata: false, caixa: [o.caixa[0] - 0.01, o.caixa[1] - (/tripé|pedestal|LED/.test(o.nome) ? 0.08 : 0.01), o.caixa[2] + 0.01, o.caixa[3] + 0.01].map((v) => Math.max(0, Math.min(1, v))) }));
 }
 // b está quase todo dentro de a?
 const dentro = (b, a) => { const x0 = Math.max(a[0], b[0]), y0 = Math.max(a[1], b[1]), x1 = Math.min(a[2], b[2]), y1 = Math.min(a[3], b[3]); return Math.max(0, x1 - x0) * Math.max(0, y1 - y0) > 0.8 * (b[2] - b[0]) * (b[3] - b[1]); };
