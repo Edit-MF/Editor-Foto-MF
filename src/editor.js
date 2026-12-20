@@ -334,8 +334,28 @@ router.get('/galeria/:nome', (req, res, next) => {
   const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
   if (!nome || !fs.existsSync(dir)) return next();
   const arqs = fs.readdirSync(dir).filter((a) => /\.jpg$/.test(a)).sort();
-  res.send(layout(req, 'lotes', `Galeria ${nome}`, html`<h1>Galeria <em>${nome}</em></h1><p class="sub">Toque numa foto para abrir em tamanho grande. Segure para salvar.</p>
+  res.send(layout(req, 'lotes', `Galeria ${nome}`, html`<h1>Galeria <em>${nome}</em></h1><p class="sub">Toque numa foto para abrir em tamanho grande. Segure para salvar.</p><p><a class="btn" href="/galeria/${nome}/slides">▶ Ver em slides</a></p>
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px">${arqs.map((a) => html`<a href="/galeria/${nome}/${a}"><img src="/galeria/${nome}/${a}" alt="${a}" loading="lazy" style="width:100%;border-radius:8px;display:block"></a>`)}</div>`));
+});
+router.get('/galeria/:nome/slides', (req, res, next) => {
+  const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
+  if (!nome || !fs.existsSync(dir)) return next();
+  const arqs = fs.readdirSync(dir).filter((a) => /\.jpg$/.test(a)).sort().map((a) => `/galeria/${nome}/${a}`);
+  res.type('html').send(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Slides ${nome}</title>
+<style>html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+#v{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}#v img{max-width:100vw;max-height:100vh;max-height:100dvh;object-fit:contain;transition:opacity .6s}
+#b{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;gap:10px;justify-content:center;align-items:center;font-size:14px;opacity:.85}
+#b button{background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:20px;padding:10px 16px;font-size:15px}#c{min-width:48px;text-align:center}</style></head><body>
+<div id="v"><img id="i" alt=""></div><div id="b"><button id="p">◀</button><span id="c"></span><button id="n">▶</button><button id="a">⏸</button></div>
+<script>(function(){var L=${JSON.stringify(arqs)},k=0,play=true,t=null,i=document.getElementById('i'),c=document.getElementById('c');
+function ir(n){k=(n+L.length)%L.length;i.style.opacity=0;setTimeout(function(){i.src=L[k];c.textContent=(k+1)+' / '+L.length},200)}
+i.onload=function(){i.style.opacity=1};
+function arma(){clearInterval(t);if(play)t=setInterval(function(){ir(k+1)},4000)}
+document.getElementById('n').onclick=function(e){e.stopPropagation();ir(k+1);arma()};document.getElementById('p').onclick=function(e){e.stopPropagation();ir(k-1);arma()};
+document.getElementById('a').onclick=function(e){e.stopPropagation();play=!play;this.textContent=play?'⏸':'▶▶';arma()};
+document.getElementById('v').onclick=function(e){ir(e.clientX<innerWidth/3?k-1:k+1);arma()};
+document.onkeydown=function(e){if(e.key==='ArrowRight')ir(k+1);if(e.key==='ArrowLeft')ir(k-1)};
+ir(0);arma()})()</script></body></html>`);
 });
 router.get('/galeria/:nome/:arq', (req, res, next) => {
   const nome = nomeG(req.params.nome), arq = String(req.params.arq);
