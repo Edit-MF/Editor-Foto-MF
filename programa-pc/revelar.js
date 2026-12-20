@@ -84,6 +84,10 @@ export function ganhos(cena, temp = 0, interna = ESTILO.interna) {
 const ganho = (g) => (Math.abs(g - 1) < 0.003 ? '0;' : g < 1 ? `1;0;0;0.5;${(0.5 * g).toFixed(4)};1;${g.toFixed(4)};`
   : `1;0;0;0.25;${(0.25 * g).toFixed(4)};0.5;${Math.min(0.96, 0.5 * g).toFixed(4)};1;1;`);
 
+// Saturação por cor (eixo: matiz). Externa: verdes e azuis contidos. Interna: também baixa o amarelo/laranja do abajur (pele protegida pelo Vibrance)
+const SAT_EXTERNA = '1;0.0;0.50;0.35;0.35;0.2;0.50;0.35;0.35;0.36;0.38;0.35;0.35;0.48;0.40;0.35;0.35;0.62;0.50;0.35;0.35;';
+const SAT_INTERNA = '1;0.0;0.50;0.35;0.35;0.07;0.47;0.35;0.35;0.15;0.40;0.35;0.35;0.22;0.50;0.35;0.35;0.36;0.38;0.35;0.35;0.48;0.40;0.35;0.35;0.62;0.50;0.35;0.35;';
+
 // Perfil .pp3 do estilo Monte Filmes. exp: luz em stops (-2 a +2). temp: cor de -30 (fria) a +30 (quente). pb: preto e branco.
 export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena = null, interna = ESTILO.interna, saturacao = ESTILO.saturacao, giro = 0 } = {}) {
   const luz = Math.max(-2, Math.min(2, Number(exp) || 0)), cor = Math.max(-30, Math.min(30, Number(temp) || 0));
@@ -93,13 +97,13 @@ export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena
     '[Exposure]', 'Auto=false', `Compensation=${(0.15 + luz).toFixed(2)}`, 'Brightness=0', 'Contrast=4', `Saturation=${saturacao}`, 'Black=0',
     'HighlightCompr=45', 'HighlightComprThreshold=0', 'ShadowCompr=50', 'CurveMode=Standard', 'CurveMode2=Standard', `Curve=${curva(CURVA_MF)}`, 'Curve2=0;', '',
     '[HLRecovery]', 'Enabled=true', 'Method=Coloropp', '',
-    '[Shadows & Highlights]', 'Enabled=true', 'Highlights=30', 'HighlightTonalWidth=70', 'Shadows=20', 'ShadowTonalWidth=30', 'Radius=40', 'Lab=false', '',
+    '[Shadows & Highlights]', 'Enabled=true', 'Highlights=30', 'HighlightTonalWidth=70', `Shadows=${gn.interna ? 32 : 20}`, 'ShadowTonalWidth=30', 'Radius=40', 'Lab=false', '',
     '[Vibrance]', 'Enabled=true', `Pastels=${pb ? 0 : 4}`, `Saturated=${pb ? 0 : -10}`, 'PSThreshold=0;75;', 'ProtectSkins=true', 'AvoidColorShift=true', 'PastSatTog=true', '',
     // quente e natural: um pouco mais de vermelho, menos azul (meios-tons âmbar)
     '[RGB Curves]', 'Enabled=true', 'LumaMode=false',
     `rCurve=${pb ? '0;' : ganho(gn.r)}`, 'gCurve=0;', `bCurve=${pb ? '0;' : ganho(gn.b)}`, '',
     // verdes contidos (canal verde da saturação por cor do HSV)
-    '[HSV Equalizer]', 'Enabled=true', 'HCurve=0;', `SCurve=${pb ? '0;' : '1;0.0;0.50;0.35;0.35;0.2;0.50;0.35;0.35;0.36;0.38;0.35;0.35;0.48;0.40;0.35;0.35;0.62;0.50;0.35;0.35;'}`, 'VCurve=0;', '',
+    '[HSV Equalizer]', 'Enabled=true', 'HCurve=0;', `SCurve=${pb ? '0;' : gn.interna ? SAT_INTERNA : SAT_EXTERNA}`, 'VCurve=0;', '',
     ...(Math.abs(giro) >= 0.3 ? ['[Rotation]', `Degree=${Number(giro).toFixed(1)}`, '', '[Common Properties for Transformations]', 'AutoFill=true', ''] : []),
     '[Sharpening]', 'Enabled=true', 'Method=usm', 'Radius=0.5', 'Amount=90', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', '',
     '[PCVignette]', 'Enabled=true', 'Strength=-0.25', 'Feather=70', 'Roundness=50', '',

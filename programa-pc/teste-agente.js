@@ -53,7 +53,7 @@ medidas.forEach((x, i) => { x.quando = t0 + (i < 3 ? i * 400 : 60000 * i); });
 darEstrelas(medidas);
 ok(m['IMG_001.CR3'].estrelas >= 3 && m['IMG_001.CR3'].grupo_n === 3 && /Melhor do grupo/.test(m['IMG_001.CR3'].motivo), 'Na rajada, a mais nítida fica como a melhor do grupo');
 ok(medidas.filter((x) => x.estrelas === 5).length >= 1, 'Pelo menos uma foto ganha 5 estrelas');
-ok(m['IMG_002.CR3'].estrelas === 3 && m['IMG_003.CR3'].estrelas === 1 && /Repetida de IMG_001/.test(m['IMG_003.CR3'].motivo), 'As repetidas ficam com 3 e 1 estrela, sem apagar');
+ok(m['IMG_002.CR3'].estrelas === 1 && m['IMG_003.CR3'].estrelas === 1 && /Repetida de IMG_001/.test(m['IMG_003.CR3'].motivo), 'As repetidas ficam com 1 estrela, sem apagar');
 ok(m['IMG_005.CR3'].estrelas === 1 && /foco/.test(m['IMG_005.CR3'].motivo), 'Tremida fica com 1 estrela');
 ok(m['IMG_006.CR3'].estrelas === 1 && /escura/i.test(m['IMG_006.CR3'].motivo), 'Escura demais fica com 1 estrela');
 ok(medidas.every((x) => [1, 3, 5].includes(x.estrelas)), 'Toda foto recebe 5, 3 ou 1 estrela');

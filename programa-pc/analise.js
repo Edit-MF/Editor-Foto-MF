@@ -124,7 +124,7 @@ const rank = (v) => { const s = [...v].sort((a, b) => a - b); return (x) => (s.l
 // Dá as estrelas a partir das medidas: { nome, ...medir() } → { estrelas, motivo, grupo, grupo_n }
 // 5 = top (cerca de 1 em cada 4 boas), 3 = talvez, 1 = último caso (fora de foco, luz ruim, repetida sobrando)
 export function darEstrelas(fotos, opts = {}) {
-  const PCT5 = opts.pct5 ?? 0.5, SEG = opts.segundos ?? 2.5, PARECIDA = opts.parecida ?? 40;
+  const PCT5 = opts.pct5 ?? 0.5, SEG = opts.segundos ?? 8, PARECIDA = opts.parecida ?? 64;
   const ok = fotos.filter((f) => !f.erro);
   ok.sort((a, b) => (a.quando != null && b.quando != null ? a.quando - b.quando : 0) || a.ordemNome - b.ordemNome);
   const med = mediana(ok.map((f) => f.nitidez)), rN = rank(ok.map((f) => Math.log1p(f.nitidez)));
@@ -142,7 +142,9 @@ export function darEstrelas(fotos, opts = {}) {
   ok.forEach((f, i) => {
     const a = ok[i - 1];
     const junta = a && (f.quando != null && a.quando != null ? f.quando - a.quando <= SEG * 1000 : true);
-    f.grupo = a && junta && dist(f.hash, a.hash) <= PARECIDA ? a.grupo : ++grupo;
+    // parecida com a foto anterior ou com a primeira do grupo (cobre rajadas em que a pose vai mudando aos poucos)
+    const primeira = a && ok.find((x) => x.grupo === a.grupo);
+    f.grupo = a && junta && (dist(f.hash, a.hash) <= PARECIDA || dist(f.hash, primeira.hash) <= PARECIDA) ? a.grupo : ++grupo;
   });
   const porGrupo = new Map();
   for (const f of ok) (porGrupo.get(f.grupo) || porGrupo.set(f.grupo, []).get(f.grupo)).push(f);
@@ -150,7 +152,7 @@ export function darEstrelas(fotos, opts = {}) {
   for (const g of porGrupo.values()) {
     g.sort((a, b) => (!!a.ruim - !!b.ruim) || b.nota - a.nota);
     g.forEach((f, k) => { f.grupo_n = g.length; f.pos = k; });
-    if (g.length > 1) g.slice(1).forEach((f, k) => { f.estrelas = k === 0 && !f.ruim ? 3 : 1; f.motivo = `Repetida de ${g[0].nome}` + (f.ruim ? ` · ${f.ruim.toLowerCase()}` : ''); });
+    if (g.length > 1) g.slice(1).forEach((f, k) => { f.estrelas = k === 0 && !f.ruim && (g[0].olhosFechados || g[0].foco) ? 3 : 1; f.motivo = `Repetida de ${g[0].nome}` + (f.ruim ? ` · ${f.ruim.toLowerCase()}` : ''); });
     lideres.push(g[0]);
   }
   const boas = lideres.filter((f) => !f.ruim).sort((a, b) => b.nota - a.nota);
