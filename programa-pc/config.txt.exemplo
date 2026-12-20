@@ -11,3 +11,5 @@ RAWTHERAPEE=
 SAIDA=
 # XMP=nao para não escrever os arquivos .xmp (estrelas do Lightroom) ao lado dos RAW originais
 XMP=
+# TROCAR=D:\Casamento => H:\CLAUDE EDITOR\Casamento : o programa lê as fotos desta cópia em vez da pasta escrita no site
+TROCAR=

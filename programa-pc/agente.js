@@ -17,7 +17,7 @@ const lerConfig = () => {
   const f = path.join(aqui, 'config.txt');
   if (!fs.existsSync(f)) { console.log('\n⚠ Falta o arquivo config.txt. Copie config.txt.exemplo, renomeie para config.txt e cole a chave do site.\n'); process.exit(1); }
   const c = Object.fromEntries(fs.readFileSync(f, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')).trim().toUpperCase(), l.slice(l.indexOf('=') + 1).trim()]));
-  return { portal: (c.PORTAL || '').replace(/\/+$/, ''), chave: c.CHAVE || '', simultaneas: Math.max(1, Math.min(8, Number(c.SIMULTANEAS) || Math.max(1, os.cpus().length - 1))), rawtherapee: c.RAWTHERAPEE || '', saida: c.SAIDA || '', xmp: !/^(n|nao|não|0|false)$/i.test(c.XMP || 'sim') };
+  return { portal: (c.PORTAL || '').replace(/\/+$/, ''), chave: c.CHAVE || '', simultaneas: Math.max(1, Math.min(8, Number(c.SIMULTANEAS) || Math.max(1, os.cpus().length - 1))), rawtherapee: c.RAWTHERAPEE || '', saida: c.SAIDA || '', trocar: (c.TROCAR || '').split('=>').map((x) => x.trim()), xmp: !/^(n|nao|não|0|false)$/i.test(c.XMP || 'sim') };
 };
 const CFG = lerConfig();
 // Onde ficam os JPG: na pasta SAIDA do config.txt (ex.: D:\CLAUDE - EDITOR\ENTREGAS\19.12.2026_Luiza e Pedro\Prévia),
@@ -173,6 +173,9 @@ async function ciclo() {
   if (ocupado) return; ocupado = true;
   try {
     const { analisar: a = [], gravar: g = [], entregar: e = [] } = await api('/trabalho');
+    // TROCAR=D:\origem => H:\copia: lê as fotos da cópia em vez da pasta que está no site
+    const [de, para] = CFG.trocar;
+    if (de && para) for (const l of [...a, ...g, ...e]) { const t = (p) => (String(p || '').toLowerCase().startsWith(de.toLowerCase()) ? para + String(p).slice(de.length) : p); l.pasta = t(l.pasta); l.pastas = (l.pastas || []).map(t); }
     for (const l of e) await entregarLote(l).catch((err) => api(`/lotes/${l.id}/progresso`, { status: 'revisao', msg: 'Não consegui enviar ao drive: ' + err.message + ' Depois de resolver, clique de novo em Aprovar e enviar.' }).catch(() => {}));
     for (const l of g) await gravarLote(l).catch((e) => api(`/lotes/${l.id}/progresso`, { status: 'erro', msg: 'Erro ao gravar: ' + e.message }).catch(() => {}));
     for (const l of a) await analisar(l).catch((e) => api(`/lotes/${l.id}/progresso`, { status: 'erro', msg: 'Erro na análise: ' + e.message }).catch(() => {}));
