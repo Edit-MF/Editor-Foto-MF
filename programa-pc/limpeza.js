@@ -71,7 +71,7 @@ async function lama() {
 
 const tmpJpg = async (img, lado = 1600) => {
   const t = await tf();
-  const buf = await sharp(img).rotate().resize(lado, lado, { fit: 'inside' }).jpeg({ quality: 90 }).toBuffer();
+  const buf = await sharp(typeof img === 'string' ? await fsp.readFile(img) : img).rotate().resize(lado, lado, { fit: 'inside' }).jpeg({ quality: 90 }).toBuffer();
   return t.RawImage.fromBlob(new Blob([buf], { type: 'image/jpeg' }));
 };
 
@@ -165,7 +165,7 @@ async function preencher(rgb, W, H, mask, [x0, y0, x1, y1]) {
 
 // Limpa uma foto: areas = [{ caixa: [x0,y0,x1,y1] de 0 a 1, exata: true (recorta o objeto) | false (apaga a caixa toda) }]
 export async function limpar(entrada, saida, areas) {
-  const base = sharp(entrada).rotate();
+  const base = sharp(await fsp.readFile(entrada)).rotate();
   const { data, info } = await base.clone().removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const W = info.width, H = info.height, rgb = Buffer.from(data);
   for (const a of areas) {

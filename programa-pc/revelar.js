@@ -123,7 +123,7 @@ export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena
 
 // Grão de filme leve e quase imperceptível (mais nos meios-tons, nada nas luzes e sombras extremas). forca 1 = padrão Monte Filmes
 export async function granular(origem, destino, forca = 1) {
-  const img = sharp(origem);
+  const img = sharp(await fsp.readFile(origem));
   const { data, info } = await img.clone().removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const W = info.width, H = info.height, w = Math.ceil(W / 1.6), h = Math.ceil(H / 1.6);
   // ruído em resolução menor e ampliado: o grão fica com ~1,5 px, como filme, e não como ruído digital
