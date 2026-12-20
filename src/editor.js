@@ -72,7 +72,7 @@ export function coresDoLote(lid) {
   const cor = new Map(), grupos = new Map();
   for (const f of fs) {
     const m = f.motivo || '';
-    const base = /fora de foco|tremida|borrad/i.test(m) ? 'vermelho' : /olhos fechados/i.test(m) ? 'roxo' : /repetida de/i.test(m) ? 'amarelo' : f.estrelas === 5 ? 'verde' : f.estrelas === 3 ? 'azul' : '';
+    const base = (!/pode estar/i.test(m) && /fora de foco|tremida|borrad/i.test(m)) ? 'vermelho' : /olhos fechados/i.test(m) ? 'roxo' : /repetida de/i.test(m) ? 'amarelo' : f.estrelas === 5 ? 'verde' : f.estrelas === 3 ? 'azul' : '';
     cor.set(f.id, base);
     if (f.grupo) (grupos.get(f.grupo) || grupos.set(f.grupo, []).get(f.grupo)).push(f);
   }
