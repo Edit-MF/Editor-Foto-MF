@@ -148,7 +148,7 @@ async function gravarLote(lote) {
     let limpeza = null;
     try { limpeza = await import('./limpeza.js'); } catch (e) { semLimpeza = ' · limpeza indisponível: ' + e.message; }
     for (const [k, f] of feitos.entries()) {
-      f.limpezas = '';
+      f.limpezas = f.endireitada ? `Horizonte torto (${Math.abs(f.giro)}°): o original está sem corte; cópia endireitada e cortada em Endireitadas · ` : '';
       if (limpeza && f.ceu !== false) { try { const c = await limpeza.recuperarCeu(f.jpg, f.jpg); if (c.mudou) f.limpezas = 'Céu recuperado · '; } catch (e) { log('⚠ céu de', path.basename(f.jpg), e.message); } }
       if (!limpeza || !f.limpar) { f.limpezas = f.limpezas.replace(/ · $/, ''); continue; }
       await prog(`Limpando: ${k + 1} de ${feitos.length}`, k + 1, feitos.length);

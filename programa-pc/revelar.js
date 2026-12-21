@@ -157,13 +157,26 @@ export async function revelar(cli, arquivo, destino, ajustes = {}) {
     const pp3 = path.join(pasta, 'monte-filmes.pp3');
     const cena = ajustes.cena !== undefined ? ajustes.cena : await medirCena(arquivo);
     const giro = ajustes.giro !== undefined ? ajustes.giro : await medirInclinacao(arquivo);
-    await fsp.writeFile(pp3, perfil({ ...ajustes, cena, giro }));
-    const tmp = path.join(pasta, 'saida.jpg');
-    // -d: perfil padrão por baixo, -p: estilo Monte Filmes por cima, -j92: qualidade 92, -Y: sobrescreve, -c: arquivo (sempre por último)
-    await rodar(cli, ['-q', '-Y', '-d', '-p', pp3, '-o', tmp, '-j92', '-js3', '-c', arquivo]);
-    if (!fs.existsSync(tmp)) throw new Error('o RawTherapee não gerou o JPG');
-    if (ajustes.grao === 0) await fsp.copyFile(tmp, destino);
-    else await granular(tmp, destino, ajustes.grao ?? 1);
+    // Endireitar obriga a cortar um pouco as bordas. Regra do Lucas: o arquivo principal fica SEM corte (original intacto)
+    // e a versão endireitada e cortada é uma cópia à parte, na subpasta Endireitadas, com "-endireitada" no nome.
+    const torta = Math.abs(giro) >= 0.3;
+    const gerar = async (g, alvo) => {
+      await fsp.writeFile(pp3, perfil({ ...ajustes, cena, giro: g }));
+      const tmp = path.join(pasta, 'saida.jpg');
+      await fsp.rm(tmp, { force: true });
+      // -d: perfil padrão por baixo, -p: estilo Monte Filmes por cima, -j92: qualidade 92, -Y: sobrescreve, -c: arquivo (sempre por último)
+      await rodar(cli, ['-q', '-Y', '-d', '-p', pp3, '-o', tmp, '-j92', '-js3', '-c', arquivo]);
+      if (!fs.existsSync(tmp)) throw new Error('o RawTherapee não gerou o JPG');
+      await fsp.mkdir(path.dirname(alvo), { recursive: true });
+      if (ajustes.grao === 0) await fsp.copyFile(tmp, alvo);
+      else await granular(tmp, alvo, ajustes.grao ?? 1);
+    };
+    await gerar(0, destino);
+    if (torta && ajustes.info) {
+      const copia = path.join(path.dirname(destino), 'Endireitadas', path.basename(destino, '.jpg') + '-endireitada.jpg');
+      await gerar(giro, copia);
+      ajustes.info.endireitada = copia; ajustes.info.giro = giro;
+    }
     return destino;
   } finally { await fsp.rm(pasta, { recursive: true, force: true }).catch(() => {}); }
 }
@@ -177,7 +190,7 @@ export async function revelarLista(cli, fotos, { iniciais, etapa = 'previa', sai
     while (i < fotos.length) {
       const k = i++, f = fotos[k];
       const destino = path.join(saida, nomeFinal(iniciais, k + 1, etapa));
-      try { await revelar(cli, f.arquivo, destino, { exp: f.exp, temp: f.temp, pb: !!f.pb, lado }); feitos[k] = { ...f, jpg: destino }; } catch (e) { erros.push({ ...f, erro: e.message }); }
+      const info = {}; try { await revelar(cli, f.arquivo, destino, { exp: f.exp, temp: f.temp, pb: !!f.pb, lado, info }); feitos[k] = { ...f, jpg: destino, ...(info.endireitada ? { endireitada: info.endireitada, giro: info.giro } : {}) }; } catch (e) { erros.push({ ...f, erro: e.message }); }
       prontas++; if (aoAvancar) await aoAvancar(prontas, fotos.length);
     }
   }));
