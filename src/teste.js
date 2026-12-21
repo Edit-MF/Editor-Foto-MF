@@ -117,6 +117,7 @@ ok(q.get('SELECT areas FROM fotos WHERE id=?', fs4[0].id).areas === '[[0.955,0.7
   const zt = lucas.get ? await lucas.get('/galeria/teste-1/todas.zip') : null;
   ok(zt && zt.status === 200 && /^PK/.test(zt.text.slice(0, 2)), 'Baixar a galeria inteira em .zip');
   ok((await lucas.get('/galeria/teste-1/Cristo-01.jpg?baixar=1')).status === 200, 'Baixar uma foto');
+  ok((await lucas.get('/galeria/teste-1/Cristo-01.jpg?w=480')).status === 200, 'Miniatura leve da galeria (em cache)');
   const apagou = await fetch(base + '/api/editor/galeria/teste-1', { method: 'DELETE', headers: { authorization: 'Bearer ' + chave } }).then((x) => x.json());
   ok(apagou.ok && (await lucas.get('/galeria/teste-1')).status === 404, 'Apagar uma galeria');
 }

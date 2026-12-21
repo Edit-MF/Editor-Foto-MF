@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import sharp from 'sharp';
 import { q, DATA_DIR } from './db.js';
 import { html, raw, dmy, dmyHm, back } from './util.js';
 import { precisaLogin } from './auth.js';
@@ -332,58 +333,77 @@ ${['selecao', 'edicao', 'revisao', 'entregue', 'pronto', 'erro'].includes(l.stat
 ${raw(CSS)}${raw(JS)}`));
 });
 
-// Galerias: uma pasta por álbum. O nome "casal--album" agrupa os álbuns de cada casal (ex.: luiza-e-pedro--cristo)
+// Galerias: uma pasta por álbum no disco ("casal--album"). Na tela, tudo de um casal aparece junto num álbum só.
 const bonito = (n) => String(n).replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-router.get('/galerias', (req, res) => {
-  const nomes = fs.existsSync(GALERIA) ? fs.readdirSync(GALERIA).filter((n) => fs.statSync(path.join(GALERIA, n)).isDirectory()).sort() : [];
-  const casais = new Map();
-  for (const n of nomes) {
-    const [casal, album] = n.includes('--') ? n.split('--') : [n, ''];
-    const fs2 = fs.readdirSync(path.join(GALERIA, n)).filter((a) => /\.jpg$/.test(a)).sort();
-    if (!fs2.length) continue;
-    (casais.get(casal) || casais.set(casal, []).get(casal)).push({ n, album, qtd: fs2.length, capa: fs2[0] });
+const ORDEM_ALBUNS = ['preparacao', 'casal', 'cristo'];
+const dirsGaleria = () => (fs.existsSync(GALERIA) ? fs.readdirSync(GALERIA).filter((n) => fs.statSync(path.join(GALERIA, n)).isDirectory()) : []);
+const jpgsDe = (n) => fs.readdirSync(path.join(GALERIA, n)).filter((a) => /\.jpg$/.test(a)).sort();
+// fotos de um nome: uma pasta com esse nome, ou todas as pastas "nome--*" (álbum único do casal)
+function fotosDe(nome) {
+  let albs = dirsGaleria().filter((n) => n === nome);
+  if (!albs.length) albs = dirsGaleria().filter((n) => n.startsWith(nome + '--'));
+  const pos = (n) => { const i = ORDEM_ALBUNS.findIndex((o) => n.includes(o)); return i < 0 ? 99 : i; };
+  albs.sort((x, y) => pos(x) - pos(y) || x.localeCompare(y));
+  const out = [];
+  for (const alb of albs) for (const arq of jpgsDe(alb)) {
+    const f = path.join(GALERIA, alb, arq);
+    out.push({ alb, arq, secao: alb.includes('--') ? bonito(alb.split('--')[1]) : '', arquivo: f, v: Math.round(fs.statSync(f).mtimeMs / 1000), nome: `${alb.includes('--') ? alb.split('--')[1] + '/' : ''}${arq}` });
   }
+  return out;
+}
+const urlF = (f, w) => `/galeria/${f.alb}/${f.arq}?v=${f.v}${w ? '&w=' + w : ''}`;
+router.get('/galerias', (req, res) => {
+  const casais = new Map();
+  for (const n of dirsGaleria().sort()) {
+    const casal = n.includes('--') ? n.split('--')[0] : n;
+    if (!jpgsDe(n).length) continue;
+    casais.set(casal, true);
+  }
+  const lista = [...casais.keys()].map((c) => ({ c, fs: fotosDe(c) })).filter((x) => x.fs.length);
   res.send(layout(req, 'galerias', 'Galerias', html`<div class="eyebrow">Galerias</div><h1>Uma galeria <em>por casal.</em></h1>
-${casais.size ? [...casais].map(([casal, albuns]) => html`<div class="card" style="margin:14px 0"><h2>${bonito(casal)}</h2>
-<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px">${albuns.map((a) => html`<a href="/galeria/${a.n}" style="text-decoration:none;color:inherit"><img src="/galeria/${a.n}/${a.capa.replace('.jpg', '')}.jpg" alt="" loading="lazy" style="width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:8px;display:block"><div style="margin-top:6px"><b>${a.album ? bonito(a.album) : 'Fotos'}</b> <span class="sub">${a.qtd} fotos</span></div></a>`)}</div></div>`) : html`<p class="sub">Ainda não há galerias.</p>`}`));
+${lista.length ? html`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:18px">${lista.map((x) => html`<a href="/galeria/${x.c}" style="text-decoration:none;color:inherit"><img src="${urlF(x.fs[0], 480)}" alt="" loading="lazy" decoding="async" style="width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:10px;display:block;background:#222"><div style="margin-top:8px"><b>${bonito(x.c)}</b> <span class="sub">${x.fs.length} fotos</span></div></a>`)}</div>` : html`<p class="sub">Ainda não há galerias.</p>`}`));
 });
 router.get('/galeria/:nome', (req, res, next) => {
-  const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
-  if (!nome || !fs.existsSync(dir)) return next();
-  const arqs = fs.readdirSync(dir).filter((a) => /\.jpg$/.test(a)).sort();
-  res.send(layout(req, 'lotes', `Galeria ${nome}`, html`<h1>Galeria <em>${nome}</em></h1><p class="sub">Toque numa foto para abrir em tamanho grande. Segure para salvar.</p><p><a class="btn" href="/galeria/${nome}/slides">▶ Ver em slides</a></p>
-<div class="row" style="gap:10px;flex-wrap:wrap;margin:0 0 14px"><a class="btn o" href="/galeria/${nome}/todas.zip">⬇ Baixar todas (.zip)</a></div>
-<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px">${arqs.map((a) => html`<figure style="margin:0"><a href="/galeria/${nome}/${a}"><img src="/galeria/${nome}/${a}" alt="${a}" loading="lazy" style="width:100%;border-radius:8px;display:block"></a><a class="btn o xs" style="width:100%;margin-top:6px;text-align:center" href="/galeria/${nome}/${a}?baixar=1" download="${a}">⬇ Baixar</a></figure>`)}</div>
-<p class="sub" style="font-size:12px;margin-top:14px">No iPhone: o arquivo vai para o app Arquivos. Para salvar nas Fotos, abra a foto e segure o dedo nela. O .zip também abre no app Arquivos.</p>`));
+  const nome = nomeG(req.params.nome), fotos = nome ? fotosDe(nome) : [];
+  if (!fotos.length) return next();
+  const secoes = [...new Set(fotos.map((f) => f.secao))];
+  res.send(layout(req, 'galerias', `Galeria ${nome}`, html`<h1><em>${bonito(nome)}</em></h1>
+<div class="row" style="gap:10px;flex-wrap:wrap;margin:0 0 14px"><a class="btn" href="/galeria/${nome}/slides">▶ Ver em slides</a><a class="btn o" href="/galeria/${nome}/todas.zip">⬇ Baixar todas (.zip)</a><span class="sub">${fotos.length} fotos</span></div>
+${secoes.length > 1 ? html`<nav class="row" style="gap:8px;flex-wrap:wrap;margin:0 0 14px">${secoes.map((sc, i) => html`<a class="chip" href="#s${i}">${sc || 'Fotos'}</a>`)}</nav>` : ''}
+${secoes.map((sc, i) => html`${secoes.length > 1 ? html`<h2 id="s${i}" style="margin:22px 0 10px">${sc || 'Fotos'}</h2>` : ''}
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px">${fotos.map((f, k) => ({ f, k })).filter((x) => x.f.secao === sc).map(({ f, k }) => html`<figure style="margin:0"><a href="/galeria/${nome}/slides?i=${k}"><img src="${urlF(f, 480)}" alt="${f.arq}" loading="lazy" decoding="async" width="480" height="320" style="width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:8px;display:block;background:#222"></a><a class="btn o xs" style="width:100%;margin-top:5px;text-align:center" href="${urlF(f)}&baixar=1" download="${f.arq}">⬇ Baixar</a></figure>`)}</div>`)}
+<p class="sub" style="font-size:12px;margin-top:14px">No iPhone: o arquivo vai para o app Arquivos. Para salvar nas Fotos, toque na foto e segure o dedo nela. O .zip também abre no app Arquivos.</p>`));
 });
 router.get('/galeria/:nome/slides', (req, res, next) => {
-  const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
-  if (!nome || !fs.existsSync(dir)) return next();
-  const arqs = fs.readdirSync(dir).filter((a) => /\.jpg$/.test(a)).sort().map((a) => `/galeria/${nome}/${a}`);
+  const nome = nomeG(req.params.nome), fotos = nome ? fotosDe(nome) : [];
+  if (!fotos.length) return next();
+  const L = fotos.map((f) => ({ m: urlF(f, 1600), o: urlF(f) + '&baixar=1', s: f.secao }));
   res.type('html').send(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Slides ${nome}</title>
 <style>html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
-#v{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}#v img{max-width:100vw;max-height:100vh;max-height:100dvh;object-fit:contain;transition:opacity .6s}
+#v{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}#v img{max-width:100vw;max-height:100vh;max-height:100dvh;object-fit:contain;transition:opacity .25s}
 #b{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;gap:10px;justify-content:center;align-items:center;font-size:14px;opacity:.85}
-#b button{background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:20px;padding:10px 16px;font-size:15px}#c{min-width:48px;text-align:center}</style></head><body>
-<div id="v"><img id="i" alt=""></div><div id="b"><button id="p">◀</button><span id="c"></span><button id="n">▶</button><button id="a">⏸</button><a id="d" download style="background:rgba(255,255,255,.18);color:#fff;border-radius:20px;padding:10px 16px;font-size:15px;text-decoration:none">⬇</a></div>
-<script>(function(){var L=${JSON.stringify(arqs)},k=0,play=true,t=null,i=document.getElementById('i'),c=document.getElementById('c');
-function ir(n){k=(n+L.length)%L.length;i.style.opacity=0;setTimeout(function(){i.src=L[k];c.textContent=(k+1)+' / '+L.length;document.getElementById('d').href=L[k]+'?baixar=1'},200)}
+#b button,#b a{background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:20px;padding:10px 16px;font-size:15px;text-decoration:none}#c{min-width:70px;text-align:center}#t{position:fixed;top:calc(env(safe-area-inset-top) + 10px);left:0;right:0;text-align:center;font-size:13px;opacity:.7}</style></head><body>
+<div id="t"></div><div id="v"><img id="i" alt=""></div><div id="b"><a href="/galeria/${nome}">▦</a><button id="p">◀</button><span id="c"></span><button id="n">▶</button><button id="a">⏸</button><a id="d" download>⬇</a></div>
+<script>(function(){var L=${JSON.stringify(L)},k=Math.max(0,Math.min(L.length-1,+(new URLSearchParams(location.search).get('i'))||0)),play=true,t=null,i=document.getElementById('i'),c=document.getElementById('c'),tt=document.getElementById('t');
+function pre(n){for(var j=1;j<=2;j++){var x=new Image();x.src=L[(n+j)%L.length].m}}
+function ir(n){k=(n+L.length)%L.length;i.style.opacity=.25;i.src=L[k].m;c.textContent=(k+1)+' / '+L.length;tt.textContent=L[k].s;document.getElementById('d').href=L[k].o;pre(k)}
 i.onload=function(){i.style.opacity=1};
 function arma(){clearInterval(t);if(play)t=setInterval(function(){ir(k+1)},4000)}
 document.getElementById('n').onclick=function(e){e.stopPropagation();ir(k+1);arma()};document.getElementById('p').onclick=function(e){e.stopPropagation();ir(k-1);arma()};
 document.getElementById('d').onclick=function(e){e.stopPropagation()};
 document.getElementById('a').onclick=function(e){e.stopPropagation();play=!play;this.textContent=play?'⏸':'▶▶';arma()};
 document.getElementById('v').onclick=function(e){ir(e.clientX<innerWidth/3?k-1:k+1);arma()};
+var x0=null;document.getElementById('v').addEventListener('touchstart',function(e){x0=e.touches[0].clientX},{passive:true});document.getElementById('v').addEventListener('touchend',function(e){if(x0==null)return;var d=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(d)>50){ir(d<0?k+1:k-1);arma();e.preventDefault()}});
 document.onkeydown=function(e){if(e.key==='ArrowRight')ir(k+1);if(e.key==='ArrowLeft')ir(k-1)};
-ir(0);arma()})()</script></body></html>`);
+play=!new URLSearchParams(location.search).has('i');ir(k);arma()})()</script></body></html>`);
 });
 // ZIP sem compressão (JPG já é comprimido): cabeçalho local + dados de cada foto e diretório central no fim
-function zipar(res, dir, arqs, nomeZip) {
+function zipar(res, itens, nomeZip) {
   res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${nomeZip}"` });
   const central = []; let pos = 0;
   const enviar = (b) => { res.write(b); pos += b.length; };
-  for (const a of arqs) {
-    const dados = fs.readFileSync(path.join(dir, a)), nm = Buffer.from(a), crc = zlib.crc32(dados);
+  for (const it of itens) {
+    const dados = fs.readFileSync(it.arquivo), nm = Buffer.from(it.nome), crc = zlib.crc32(dados);
     const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0800, 6); h.writeUInt16LE(0, 8); h.writeUInt16LE(0, 10); h.writeUInt16LE(0x21, 12);
     h.writeUInt32LE(crc, 14); h.writeUInt32LE(dados.length, 18); h.writeUInt32LE(dados.length, 22); h.writeUInt16LE(nm.length, 26); h.writeUInt16LE(0, 28);
     central.push({ nm, crc, tam: dados.length, off: pos });
@@ -399,18 +419,25 @@ function zipar(res, dir, arqs, nomeZip) {
   res.end(fim);
 }
 router.get('/galeria/:nome/todas.zip', (req, res, next) => {
-  const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
-  if (!nome || !fs.existsSync(dir)) return next();
-  const arqs = fs.readdirSync(dir).filter((a) => /\.jpg$/.test(a)).sort();
-  if (!arqs.length) return next();
-  zipar(res, dir, arqs, `${nome}.zip`);
+  const nome = nomeG(req.params.nome), fotos = nome ? fotosDe(nome) : [];
+  if (!fotos.length) return next();
+  zipar(res, fotos.map((f) => ({ arquivo: f.arquivo, nome: f.nome })), `${nome}.zip`);
 });
-router.get('/galeria/:nome/:arq', (req, res, next) => {
+// foto original, ou versão leve (?w=480 miniatura, ?w=1600 tela) guardada em cache no disco
+router.get('/galeria/:nome/:arq', async (req, res, next) => {
   const nome = nomeG(req.params.nome), arq = String(req.params.arq);
   if (!nome || !/^[\w-]+\.jpg$/.test(arq)) return next();
   const f = path.join(GALERIA, nome, arq); if (!fs.existsSync(f)) return next();
-  if (req.query.baixar) res.set('Content-Disposition', `attachment; filename="${arq}"`);
-  res.set('Cache-Control', 'private, max-age=3600').type('jpg').sendFile(f);
+  const w = [480, 1600].includes(Number(req.query.w)) ? Number(req.query.w) : 0;
+  const cabec = { 'Cache-Control': 'private, max-age=31536000, immutable' }; // o endereço muda (?v=) quando a foto é trocada
+  if (req.query.baixar) cabec['Content-Disposition'] = `attachment; filename="${arq}"`;
+  if (!w) return res.set(cabec).type('jpg').sendFile(f);
+  try {
+    const cache = path.join(DATA_DIR, 'galeria-cache', nome); fs.mkdirSync(cache, { recursive: true });
+    const m = fs.statSync(f).mtimeMs, alvo = path.join(cache, `${w}-${Math.round(m)}-${arq}`);
+    if (!fs.existsSync(alvo)) await sharp(fs.readFileSync(f)).rotate().resize(w, w, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: w > 600 ? 82 : 72, mozjpeg: true }).toFile(alvo);
+    res.set(cabec).type('jpg').sendFile(alvo);
+  } catch { res.set(cabec).type('jpg').sendFile(f); }
 });
 router.get('/mini/:id', (req, res, next) => {
   const x = q.get('SELECT thumb, depois, depois_pb, final FROM fotos WHERE id=?', Number(req.params.id) || 0);
