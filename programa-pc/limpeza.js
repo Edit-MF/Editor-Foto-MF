@@ -7,6 +7,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+sharp.cache(false); // no Windows o cache do sharp segura o arquivo aberto e impede de trocá-lo
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 export const PASTA_MODELOS = process.env.MF_MODELOS || path.join(aqui, 'modelos');
@@ -20,6 +21,12 @@ const MODELOS = {
 // O que o programa procura sozinho e a confiança mínima de cada um (medido nas fotos do casamento Luiza e Pedro)
 export const PROCURAR = [
   { rotulo: 'a trash can', nome: 'lixeira', min: 0.15 },
+  { rotulo: 'a garbage bin', nome: 'lixeira', min: 0.45 },
+  { rotulo: 'a wheelie bin', nome: 'lixeira', min: 0.2 },
+  { rotulo: 'an LED video light', nome: 'luz de LED', min: 0.25 },
+  { rotulo: 'an LED light panel on a stand', nome: 'luz de LED', min: 0.25 },
+  // braço de quem segura a luz/lanterna entrando no quadro: só vale se encostar na borda da foto (nunca apaga braço de quem está no meio)
+  { rotulo: 'an arm holding a flashlight', nome: 'braço com lanterna', min: 0.3, borda: true },
   { rotulo: 'a tripod', nome: 'tripé', min: 0.4 },
   { rotulo: 'a light stand', nome: 'pedestal de luz', min: 0.4 },
   { rotulo: 'yellow and black caution tape', nome: 'fita zebrada', min: 0.2 },
@@ -64,7 +71,7 @@ async function lama() {
 
 const tmpJpg = async (img, lado = 1600) => {
   const t = await tf();
-  const buf = await sharp(img).rotate().resize(lado, lado, { fit: 'inside' }).jpeg({ quality: 90 }).toBuffer();
+  const buf = await sharp(typeof img === 'string' ? await fsp.readFile(img) : img).rotate().resize(lado, lado, { fit: 'inside' }).jpeg({ quality: 90 }).toBuffer();
   return t.RawImage.fromBlob(new Blob([buf], { type: 'image/jpeg' }));
 };
 
@@ -79,6 +86,8 @@ export async function sugerir(jpg) {
     const p = PROCURAR.find((x) => x.rotulo === a.label);
     if (!p || a.score < p.min) continue;
     const c = [a.box.xmin / img.width, a.box.ymin / img.height, a.box.xmax / img.width, a.box.ymax / img.height].map((v) => Math.max(0, Math.min(1, v)));
+    if (p.borda && !(c[0] < 0.03 || c[1] < 0.03 || c[2] > 0.97 || c[3] > 0.97)) continue;
+    if (p.borda && (c[2] - c[0]) * (c[3] - c[1]) > 0.12) continue; // grande demais: provavelmente é gente, não um braço de canto
     // o mesmo objeto achado de novo (com outro nome ou só uma parte dele): junta as caixas
     const igual = out.find((o) => iou(o.caixa, c) > 0.3 || dentro(c, o.caixa) || dentro(o.caixa, c));
     if (igual) { igual.caixa = [Math.min(igual.caixa[0], c[0]), Math.min(igual.caixa[1], c[1]), Math.max(igual.caixa[2], c[2]), Math.max(igual.caixa[3], c[3])]; continue; }
@@ -86,7 +95,7 @@ export async function sugerir(jpg) {
   }
   // objetos finos (tripé, pedestal) e lixeiras saem melhor apagando a caixa toda, com uma pequena folga
   // tripé e pedestal: sobe um pouco a caixa para levar junto a câmera ou a luz que fica em cima
-  return out.map((o) => ({ ...o, exata: false, caixa: [o.caixa[0] - 0.01, o.caixa[1] - (/tripé|pedestal/.test(o.nome) ? 0.08 : 0.01), o.caixa[2] + 0.01, o.caixa[3] + 0.01].map((v) => Math.max(0, Math.min(1, v))) }));
+  return out.map((o) => ({ ...o, exata: false, caixa: [o.caixa[0] - 0.01, o.caixa[1] - (/tripé|pedestal|LED|braço/.test(o.nome) ? 0.08 : 0.01), o.caixa[2] + 0.01, o.caixa[3] + 0.01].map((v) => Math.max(0, Math.min(1, v))) }));
 }
 // b está quase todo dentro de a?
 const dentro = (b, a) => { const x0 = Math.max(a[0], b[0]), y0 = Math.max(a[1], b[1]), x1 = Math.min(a[2], b[2]), y1 = Math.min(a[3], b[3]); return Math.max(0, x1 - x0) * Math.max(0, y1 - y0) > 0.8 * (b[2] - b[0]) * (b[3] - b[1]); };
@@ -156,7 +165,7 @@ async function preencher(rgb, W, H, mask, [x0, y0, x1, y1]) {
 
 // Limpa uma foto: areas = [{ caixa: [x0,y0,x1,y1] de 0 a 1, exata: true (recorta o objeto) | false (apaga a caixa toda) }]
 export async function limpar(entrada, saida, areas) {
-  const base = sharp(entrada).rotate();
+  const base = sharp(await fsp.readFile(entrada)).rotate();
   const { data, info } = await base.clone().removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const W = info.width, H = info.height, rgb = Buffer.from(data);
   for (const a of areas) {
@@ -173,5 +182,55 @@ export async function limpar(entrada, saida, areas) {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (m[y * W + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     if (x1 > x0) await preencher(rgb, W, H, m, [x0, y0, x1 + 1, y1 + 1]);
   }
-  await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).withMetadata({ icc: 'srgb' }).jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(saida);
+  // entrada e saída podem ser o mesmo arquivo: grava ao lado e troca, mantendo o EXIF
+  const tmp = saida + '.tmp.jpg';
+  await sharp(await fsp.readFile(entrada)).rotate().composite([{ input: rgb, raw: { width: W, height: H, channels: 3 }, left: 0, top: 0 }]).keepExif().keepIccProfile().jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(tmp);
+  await fsp.rename(tmp, saida);
+}
+
+// Céu e fundo claros demais. Escurecer o JPG deixa o céu estourado cinza e chapado, então o certo é usar uma SEGUNDA revelação do mesmo RAW,
+// uma parada mais escura (`escuro`, caminho do JPG), e misturar só no fundo claro, usando a máscara dos noivos para não mexer neles.
+// Devolve { mudou, fracao }. Sem `escuro` não faz nada.
+export async function fracaoClara(jpg) {
+  const { data } = await sharp(await fsp.readFile(jpg)).rotate().resize(300, 300, { fit: 'inside' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  let n = 0; for (let p = 0; p < data.length; p += 3) if (data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114 > 215) n++;
+  return n / (data.length / 3);
+}
+export async function recuperarCeu(entrada, saida, { forca = 1, escuro = null } = {}) {
+  if (!escuro) return { mudou: false, fracao: 0 };
+  const t = await tf();
+  if (!_det) _det = await t.pipeline('zero-shot-object-detection', 'Xenova/owlv2-base-patch16-ensemble', { dtype: 'q8' });
+  const buf = await fsp.readFile(entrada);
+  const { data, info } = await sharp(buf).rotate().removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const W = info.width, H = info.height;
+  const esc = await sharp(await fsp.readFile(escuro)).rotate().removeAlpha().resize(W, H, { fit: 'fill' }).raw().toBuffer();
+  const img = await tmpJpg(buf);
+  const achados = (await _det(img, ['a bride', 'a groom', 'a person'], { threshold: 0.2 })).filter((a) => (a.box.xmax - a.box.xmin) * (a.box.ymax - a.box.ymin) / (img.width * img.height) < 0.9);
+  const caixas = [];
+  for (const a of achados.sort((x, y) => y.score - x.score)) {
+    const c = [a.box.xmin / img.width, a.box.ymin / img.height, a.box.xmax / img.width, a.box.ymax / img.height].map((v) => Math.max(0, Math.min(1, v)));
+    if (!caixas.some((o) => iou(o, c) > 0.5 || dentro(c, o))) caixas.push(c);
+  }
+  const gente = Buffer.alloc(W * H);
+  for (const c of caixas.slice(0, 6)) {
+    try { const r = await mascaraDe(buf, W, H, c); if (r.n > 50) for (let i = 0; i < gente.length; i++) if (r.mascara[i]) gente[i] = 255; } catch { const x0 = Math.floor(c[0] * W), x1 = Math.ceil(c[2] * W); for (let y = Math.floor(c[1] * H); y < Math.ceil(c[3] * H); y++) gente.fill(255, y * W + x0, y * W + x1); }
+  }
+  const suave = await sharp(gente, { raw: { width: W, height: H, channels: 1 } }).blur(Math.max(2, W * 0.004)).extractChannel(0).raw().toBuffer();
+  const out = Buffer.from(data);
+  let claros = 0;
+  for (let i = 0, p = 0; i < suave.length; i++, p += 3) {
+    const y = data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114;
+    const fundo = 1 - suave[i] / 255;
+    if (fundo <= 0 || y < 150) continue;
+    const s = Math.min(1, (y - 150) / 85); // 0 em 150, 1 em 235 ou mais
+    if (y > 215 && fundo > 0.5) claros++;
+    const w = forca * s * s * (3 - 2 * s) * fundo;
+    for (let c = 0; c < 3; c++) out[p + c] = data[p + c] * (1 - w) + esc[p + c] * w;
+  }
+  const fracao = claros / (W * H);
+  if (fracao < 0.03) return { mudou: false, fracao };
+  const tmp = saida + '.tmp.jpg';
+  await sharp(buf).rotate().composite([{ input: out, raw: { width: W, height: H, channels: 3 }, left: 0, top: 0 }]).keepExif().keepIccProfile().jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(tmp);
+  await fsp.rename(tmp, saida);
+  return { mudou: true, fracao };
 }

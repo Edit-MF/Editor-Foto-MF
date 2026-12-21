@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { listarFotos, medir, darEstrelas, maiorPrevia } from './analise.js';
-import { gravar, xmpAtualizado, sidecarDe } from './xmp.js';
+import { gravar, xmpAtualizado, xmpNovo, sidecarDe } from './xmp.js';
+import { segundosDe, atraso, prepararCameras, sincronizar } from './sincronizar.js';
 
 let falhas = 0;
 const ok = (c, m) => { console.log(`${c ? '✓' : '✗ FALHOU'}  ${m}`); if (!c) falhas++; };
@@ -52,7 +53,7 @@ medidas.forEach((x, i) => { x.quando = t0 + (i < 3 ? i * 400 : 60000 * i); });
 darEstrelas(medidas);
 ok(m['IMG_001.CR3'].estrelas >= 3 && m['IMG_001.CR3'].grupo_n === 3 && /Melhor do grupo/.test(m['IMG_001.CR3'].motivo), 'Na rajada, a mais nítida fica como a melhor do grupo');
 ok(medidas.filter((x) => x.estrelas === 5).length >= 1, 'Pelo menos uma foto ganha 5 estrelas');
-ok(m['IMG_002.CR3'].estrelas === 3 && m['IMG_003.CR3'].estrelas === 1 && /Repetida de IMG_001/.test(m['IMG_003.CR3'].motivo), 'As repetidas ficam com 3 e 1 estrela, sem apagar');
+ok(m['IMG_002.CR3'].estrelas === 1 && m['IMG_003.CR3'].estrelas === 1 && /Repetida de IMG_001/.test(m['IMG_003.CR3'].motivo), 'As repetidas ficam com 1 estrela, sem apagar');
 ok(m['IMG_005.CR3'].estrelas === 1 && /foco/.test(m['IMG_005.CR3'].motivo), 'Tremida fica com 1 estrela');
 ok(m['IMG_006.CR3'].estrelas === 1 && /escura/i.test(m['IMG_006.CR3'].motivo), 'Escura demais fica com 1 estrela');
 ok(medidas.every((x) => [1, 3, 5].includes(x.estrelas)), 'Toda foto recebe 5, 3 ou 1 estrela');
@@ -77,5 +78,43 @@ const r3 = xmpAtualizado('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf
 ok(/xmp:Rating="5"/.test(r3.texto) && /crs:Exposure2012/.test(r3.texto) && /<\/rdf:Description>/.test(r3.texto) && r3.editou, 'Em .xmp sem edição, acrescenta a edição e fecha a tag certinho');
 
 fs.rmSync(tmp, { recursive: true, force: true });
+// Horário das câmeras
+ok(segundosDe('15:42:10') === 56530 && segundosDe('9h05') === 32700 && segundosDe('25:00') === null, 'Lê a hora do relógio (15:42:10, 9h05)');
+const T = (h, m, s2 = 0) => new Date(2026, 11, 19, h, m, s2).getTime();
+ok(atraso(T(15, 40, 0), '15:42:10') === 130000 && atraso(T(0, 5), '23:55') === -600000, 'Calcula o atraso da câmera, inclusive perto da meia-noite');
+{
+  const arq = ['D:/C/DAN a73/_A1.ARW', 'D:/C/DAN a73/_A2.ARW', 'D:/C/JU r6/IMG_1.CR3', 'D:/C/JU r6/IMG_2.CR3', 'D:/C/DAN parte 2/_A9.ARW'];
+  const q0 = { 'D:/C/DAN a73/_A1.ARW': T(15, 0), 'D:/C/DAN a73/_A2.ARW': T(16, 0), 'D:/C/JU r6/IMG_1.CR3': T(14, 10), 'D:/C/JU r6/IMG_2.CR3': T(15, 30), 'D:/C/DAN parte 2/_A9.ARW': T(17, 0) };
+  const cams = await prepararCameras([
+    { nome: 'Dan', relogio: '_A1.ARW', hora: '15:00:00', pastas: 'DAN parte 2' },
+    { nome: 'Ju', relogio: 'img_1.cr3', hora: '15:10' },
+    { nome: 'Drone', relogio: 'NAO_EXISTE.JPG', hora: '10:00' },
+  ], arq, async (a) => q0[a]);
+  const fts = arq.map((a) => ({ caminho: a, quando: q0[a] }));
+  const r = sincronizar(fts, cams);
+  const por = Object.fromEntries(fts.map((f) => [path.basename(f.caminho), f]));
+  ok(por['IMG_2.CR3'].quando === T(16, 30) && por['_A2.ARW'].quando === T(16, 0) && por['_A9.ARW'].camera === 'Dan', 'Acerta o horário de cada câmera pela foto do relógio (e nas pastas extras)');
+  ok(/Drone: não achei a foto do relógio/.test(r.join()) && /Ju: 2 fotos, adiantei 1 h/.test(r.join()), 'Avisa a câmera sem foto do relógio e quanto ajustou');
+}
+
+{
+  const { perfil } = await import('./revelar.js');
+  const { medirInclinacao } = await import('./revelar.js');
+  ok(/\[Rotation\]\nDegree=-2\.0/.test(perfil({ giro: -2 })) && /AutoFill=true/.test(perfil({ giro: -2 })), 'Foto torta: o perfil gira e preenche as bordas');
+  ok(!/\[Rotation\]/.test(perfil({ giro: 0.1 })), 'Foto reta fica sem giro');
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000"><rect width="1600" height="1000" fill="#889"/><rect y="500" width="1600" height="500" fill="#343"/><rect x="200" y="100" width="60" height="500" fill="#eee"/><rect x="1100" y="150" width="80" height="450" fill="#222"/></svg>';
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-niv-'));
+  await sharp(Buffer.from(svg)).rotate(2, { background: '#889' }).jpeg().toFile(path.join(d, 'torta.jpg'));
+  await sharp(Buffer.from(svg)).jpeg().toFile(path.join(d, 'reta.jpg'));
+  const g = await medirInclinacao(path.join(d, 'torta.jpg'));
+  ok(g > 1.5 && g < 2.8 && (await medirInclinacao(path.join(d, 'reta.jpg'))) === 0, 'Acha o horizonte torto (2°) e não mexe na foto reta');
+}
+
+{
+  const n = xmpNovo(5, false, { cor: 'Green' });
+  const u = xmpAtualizado('<x:xmpmeta><rdf:RDF><rdf:Description xmp:Rating="1" xmp:Label="Red"></rdf:Description></rdf:RDF></x:xmpmeta>', 3, false, { cor: 'Purple' }).texto;
+  ok(/xmp:Label="Green"/.test(n) && /xmp:Label="Purple"/.test(u) && !/Red/.test(u), 'A cor vai para o .xmp (etiqueta do Lightroom)');
+}
+
 console.log(falhas ? `\n${falhas} teste(s) falharam` : '\nTodos os testes do programa passaram ✔');
 process.exit(falhas ? 1 : 0);

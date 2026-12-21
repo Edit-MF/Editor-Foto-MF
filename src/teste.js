@@ -57,8 +57,11 @@ await lucas.post('/entrar', { email: 'lucas@teste.local', senha: 'Senha-Nova-456
 const ED = await import('./editor.js');
 ok(ED.iniciaisDe('Ana & Pedro') === 'A&P' && ED.iniciaisDe('Júlia e Caio') === 'J&C', 'Iniciais do casal para o nome dos arquivos (A&P)');
 let rs = await lucas.post('/novo', { nome: 'Nina & Fábio', data_evento: '2026-12-12', pasta: 'D:\\Casamentos\\NF\\RAW' });
-const lote = q.get("SELECT * FROM lotes WHERE nome='Nina & Fábio'");
-ok(lote && lote.status === 'aguardando' && lote.iniciais === 'N&F' && rs.loc.startsWith(`/lote/${lote.id}`), 'Cria o lote, que espera o computador');
+let lote = q.get("SELECT * FROM lotes WHERE nome='Nina & Fábio'");
+ok(lote && lote.status === 'briefing' && lote.iniciais === 'N&F' && rs.loc.startsWith(`/lote/${lote.id}/detalhes`), 'Cria o lote e pede o briefing antes do computador começar');
+rs = await lucas.post(`/lote/${lote.id}/detalhes`, { nome: 'Nina & Fábio', pasta: 'D:\\Casamentos\\NF\\RAW', briefing: 'Explore todas as pastas' });
+lote = q.get("SELECT * FROM lotes WHERE nome='Nina & Fábio'");
+ok(lote.status === 'aguardando' && rs.loc === `/lote/${lote.id}` || rs.loc.startsWith(`/lote/${lote.id}?`), 'Salvar o briefing libera o computador para começar');
 ok(ED.prazos(lote).previa === '2026-12-19' && ED.prazos(lote).completa === '2027-01-26', 'Prazos da prévia (7 dias) e da completa (45 dias)');
 ok((await fetch(base + '/api/editor/trabalho')).status === 401, 'O computador sem chave é recusado');
 rs = await lucas.post('/chave', {});
@@ -97,6 +100,35 @@ await lucas.post(`/foto/${fs4[0].id}/edicao`, { exp: '0.4', temp: '10', pb: '' }
 await lucas.post(`/foto/${fs4[1].id}/edicao`, { exp: '9', temp: '-99', pb: '1' });
 const a1 = q.get('SELECT exp, temp, pb FROM fotos WHERE id=?', fs4[0].id), a2 = q.get('SELECT exp, temp, pb FROM fotos WHERE id=?', fs4[1].id);
 ok(a1.exp === 0.4 && a1.temp === 10 && a1.pb === null && a2.exp === 1.5 && a2.temp === -20 && a2.pb === 1, 'Ajustes de luz, cor e P&B por foto (com limites)');
+await lucas.post(`/foto/${fs4[0].id}/areas`, { areas: JSON.stringify([[0.955, 0.77, 1, 1], [0.9, 0.9, 0.9, 0.9], [-1, 0, 2, 0.5]]) });
+ok(q.get('SELECT areas FROM fotos WHERE id=?', fs4[0].id).areas === '[[0.955,0.77,1,1],[0,0,1,0.5]]', 'Áreas marcadas para tirar da foto (descarta as inválidas e limita a 0–1)');
+{
+  const { coresDoLote, COR_LR } = await import('./editor.js');
+  const c = coresDoLote(lote.id);
+  ok(c.size > 0 && [...c.values()].every((v) => ['', 'verde', 'azul', 'amarelo', 'roxo', 'vermelho'].includes(v)) && COR_LR.roxo === 'Purple', 'Cada foto recebe uma cor (verde, azul, amarelo, roxo, vermelho)');
+}
+{
+  const jpg = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAA//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64').toString('base64');
+  const r = await api('/galeria/teste-1', { fotos: [{ nome: 'Cristo-01', base64: jpg }, { nome: 'ruim', base64: 'AAAA' }] });
+  const pg = await lucas.get('/galeria/teste-1');
+  ok(r.salvas === 1 && pg.text.includes('/galeria/teste-1/Cristo-01.jpg'), 'Galeria de fotos de teste para ver no celular');
+  ok((await lucas.get('/galerias')).text.includes('/galeria/teste-1'), 'A área Galerias lista os álbuns de cada casal');
+  ok((await lucas.get('/galeria/teste-1/slides')).text.includes('/galeria/teste-1/Cristo-01.jpg'), 'Slides da galeria passam sozinhos');
+  const zt = lucas.get ? await lucas.get('/galeria/teste-1/todas.zip') : null;
+  ok(zt && zt.status === 200 && /^PK/.test(zt.text.slice(0, 2)), 'Baixar a galeria inteira em .zip');
+  ok((await lucas.get('/galeria/teste-1/Cristo-01.jpg?baixar=1')).status === 200, 'Baixar uma foto');
+  ok((await lucas.get('/galeria/teste-1/Cristo-01.jpg?w=480')).status === 200, 'Miniatura leve da galeria (em cache)');
+  const apagou = await fetch(base + '/api/editor/galeria/teste-1', { method: 'DELETE', headers: { authorization: 'Bearer ' + chave } }).then((x) => x.json());
+  ok(apagou.ok && (await lucas.get('/galeria/teste-1')).status === 404, 'Apagar uma galeria');
+}
+{
+  const eq = q.get("SELECT id FROM usuarios WHERE papel!='master' AND ativo=1");
+  if (eq) { const r = await lucas.post(`/equipe/${eq.id}/senha`, { senha: 'provisoria-123' }); ok(q.get('SELECT trocar_senha t FROM usuarios WHERE id=?', eq.id).t === 1, 'O master redefine a senha de quem é da equipe'); }
+}
+{
+  const rc = await api('/recuperar', { email: 'lucas@teste.local' });
+  ok(rc.ok && /^\/recuperar\/[\w-]+$/.test(rc.caminho) && (await api('/recuperar', { email: 'ninguem@x.com' })).erro, 'Link de recuperação de acesso (uso único)');
+}
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'pb' });
 ok(q.get('SELECT estilo FROM lotes WHERE id=?', lote.id).estilo === 'pb' && q.get('SELECT pb FROM fotos WHERE id=?', fs4[1].id).pb === null, 'Estilo do lote em Preto e branco vale para todas');
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'cor' });
@@ -139,6 +171,28 @@ await api(`/lotes/${lote.id}/progresso`, { status: 'entregue', link: 'https://ev
 ok(q.get('SELECT link FROM lotes WHERE id=?', lote.id).link === null, 'Só aceita link do Google Drive');
 await api(`/lotes/${lote.id}/progresso`, { status: 'entregue', link: 'https://drive.google.com/drive/folders/abc' });
 ok((await lucas.get(`/lote/${lote.id}/edicao`)).text.includes('drive.google.com/drive/folders/abc'), 'Depois de entregue, mostra o link da pasta');
+
+// --- 5. Detalhes do evento (câmeras e horário)
+rs = await lucas.post('/novo', { nome: 'Bia e Caio', data_evento: '2026-11-07', local: 'Sítio Bela Vista', pasta: 'D:\\BC' });
+const lb = q.get("SELECT * FROM lotes WHERE nome='Bia e Caio'");
+ok(lb.local === 'Sítio Bela Vista' && rs.loc.startsWith(`/lote/${lb.id}/detalhes`), 'Novo lote guarda o local e abre os detalhes do evento');
+ok((await lucas.post(`/lote/${lb.id}/detalhes`, { nome: 'Bia e Caio', cam0_nome: 'Dan', cam0_relogio: '_A1.ARW', cam0_hora: '99:99' })).loc.includes('erro='), 'Recusa hora do relógio inválida');
+await lucas.post(`/lote/${lb.id}/detalhes`, { nome: 'Bia e Caio', local: 'Sítio Bela Vista', cam0_nome: 'Dan', cam0_relogio: '_A1.ARW', cam0_hora: '15:42:10', cam1_nome: 'Ju', cam1_relogio: 'IMG_1.CR3', cam1_hora: '15:40', briefing: '3 câmeras, drone sem relógio', estilo: 'pele natural', evitar: 'cerimonialista', pastas: 'E:\\Drone\nF:\\Backup' });
+const pd = (await lucas.get(`/lote/${lb.id}/detalhes`)).text;
+ok(pd.includes('value="_A1.ARW"') && pd.includes('3 câmeras, drone sem relógio') && pd.includes('Estilo: pele natural') && pd.includes('Evitar: cerimonialista'), 'Mostra o briefing, as câmeras e o que evitar');
+tr = await api('/trabalho');
+const ab = tr.analisar.find((l) => l.id === lb.id);
+ok(ab && ab.cameras.length === 2 && ab.cameras[0].hora === '15:42:10' && !('detalhes' in ab), 'O computador recebe as câmeras com a foto do relógio');
+ok(ab.pastas.length === 2 && ab.pastas[1] === 'F:\\Backup', 'O computador recebe as outras pastas para explorar');
+rs = await lucas.post(`/lote/${lb.id}/briefing`, { nome: 'Bia e Caio', briefing: 'explore tudo' });
+ok(rs.loc.includes('erro=') && q.get('SELECT detalhes FROM lotes WHERE id=?', lb.id).detalhes.includes('explore tudo'), 'Sem o Claude ligado, guarda o texto do briefing e avisa');
+
+// --- 6. Uma página de seleção por câmera
+await api(`/lotes/${lb.id}/fotos`, { fotos: [{ arquivo: 'DAN›_A1.ARW', camera: 'Dan', ordem: 1, estrelas: 5 }, { arquivo: 'DAN›_A2.ARW', camera: 'Dan', ordem: 3, estrelas: 3 }, { arquivo: 'JU›IMG_1.CR3', camera: 'Ju', ordem: 2, estrelas: 5 }] });
+await api(`/lotes/${lb.id}/progresso`, { status: 'selecao', total: 3, analisadas: 3 });
+const pj = (await lucas.get(`/lote/${lb.id}?cam=Ju`)).text;
+ok(pj.includes('Todas as câmeras') && pj.includes('JU›IMG_1.CR3') && !pj.includes('DAN›_A1.ARW'), 'Cada câmera tem a sua página de seleção');
+ok((await lucas.get(`/lote/${lb.id}`)).text.includes('DAN›_A2.ARW'), 'Todas as câmeras juntas na ordem do dia');
 
 console.log(fails ? `\n${fails} teste(s) falharam` : '\nTodos os testes passaram ✔');
 server.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}

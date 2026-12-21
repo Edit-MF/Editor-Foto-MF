@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
+sharp.cache(false); // no Windows o cache do sharp segura o arquivo aberto e impede de trocá-lo
 import { previas } from './analise.js';
+import { anguloParaEndireitar } from './nivelar.js';
 
 // Tamanho do lado maior em cada etapa (medido na entrega do casamento N&F)
 export const LADO = { previa: 4000, completa: 4500 };
@@ -53,17 +55,29 @@ export async function medirCena(arquivo) {
   } catch { return null; }
 }
 
+// Mede quantos graus a foto está torta (horizonte, prédios, colunas) na prévia da câmera. 0 = deixa como está.
+// O medidor lê uns 15% a menos que o real, então compensa. No RawTherapee, Degree positivo gira no sentido anti-horário, que é o que desfaz uma inclinação horária.
+export async function medirInclinacao(arquivo) {
+  try {
+    const buf = await fsp.readFile(arquivo);
+    const p = /\.jpe?g$/i.test(arquivo) ? buf : previas(buf)[0];
+    if (!p) return 0;
+    const r = await anguloParaEndireitar(p);
+    return Math.round(r.graus * 1.15 * 10) / 10 || 0; // conferido em fotos reais no RawTherapee: Degree = +ângulo medido endireita
+  } catch { return 0; }
+}
+
 // Ganhos de cor por canal: luz quente (interna) é puxada para perto do neutro, mantendo um pouco do clima; luz de dia ganha só um leve calor
 // interna: quanto tirar do amarelo na luz quente (0 = deixa como a câmera, 1 = quase neutro)
 // Regra do estilo Monte Filmes. interna: null = automático pela cor da luz. Externa: saturação -12 (opção B, "mais suave", escolhida pelo Lucas)
-export const ESTILO = { interna: null, alvoInterna: 1.06, saturacao: -12 };
+export const ESTILO = { interna: null, alvoInterna: 1.09, saturacao: -6 };
 export function ganhos(cena, temp = 0, interna = ESTILO.interna) {
   const ajuste = 1 + (Number(temp) || 0) / 100; // ajuste da equipe: +10 = 10% mais quente
   const rb = cena?.rb || 1;
   const INTERNA = 1.10;
   // escolha do Lucas (teste Luiza e Pedro): luz bem amarela (rb 1,39) = opção B (0,35); luz quente moderada (rb 1,17) = opção C (0,6)
   const forca = interna ?? Math.max(0.35, Math.min(0.6, 0.6 - ((rb - 1.17) / (1.39 - 1.17)) * 0.25));
-  let c = rb > INTERNA ? Math.pow(ESTILO.alvoInterna / rb, forca) : 1.03; // c < 1 esfria, c > 1 aquece
+  let c = rb > INTERNA ? Math.pow(ESTILO.alvoInterna / rb, forca) : 1.06; // c < 1 esfria, c > 1 aquece
   c *= ajuste;
   return { r: Math.sqrt(c), b: 1 / Math.sqrt(c), interna: rb > INTERNA };
 }
@@ -71,24 +85,29 @@ export function ganhos(cena, temp = 0, interna = ESTILO.interna) {
 const ganho = (g) => (Math.abs(g - 1) < 0.003 ? '0;' : g < 1 ? `1;0;0;0.5;${(0.5 * g).toFixed(4)};1;${g.toFixed(4)};`
   : `1;0;0;0.25;${(0.25 * g).toFixed(4)};0.5;${Math.min(0.96, 0.5 * g).toFixed(4)};1;1;`);
 
+// Saturação por cor (eixo: matiz). Externa: verdes e azuis contidos. Interna: também baixa o amarelo/laranja do abajur (pele protegida pelo Vibrance)
+const SAT_EXTERNA = '1;0.0;0.50;0.35;0.35;0.2;0.50;0.35;0.35;0.36;0.38;0.35;0.35;0.48;0.40;0.35;0.35;0.62;0.50;0.35;0.35;';
+const SAT_INTERNA = '1;0.0;0.50;0.35;0.35;0.07;0.47;0.35;0.35;0.15;0.40;0.35;0.35;0.22;0.50;0.35;0.35;0.36;0.38;0.35;0.35;0.48;0.40;0.35;0.35;0.62;0.50;0.35;0.35;';
+
 // Perfil .pp3 do estilo Monte Filmes. exp: luz em stops (-2 a +2). temp: cor de -30 (fria) a +30 (quente). pb: preto e branco.
-export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena = null, interna = ESTILO.interna, saturacao = ESTILO.saturacao } = {}) {
+export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena = null, interna = ESTILO.interna, saturacao = ESTILO.saturacao, giro = 0 } = {}) {
   const luz = Math.max(-2, Math.min(2, Number(exp) || 0)), cor = Math.max(-30, Math.min(30, Number(temp) || 0));
   const gn = ganhos(cena, cor, interna);
   const linhas = [
     '[Version]', 'AppVersion=5.10', 'Version=349', '',
     '[Exposure]', 'Auto=false', `Compensation=${(0.15 + luz).toFixed(2)}`, 'Brightness=0', 'Contrast=4', `Saturation=${saturacao}`, 'Black=0',
-    'HighlightCompr=45', 'HighlightComprThreshold=0', 'ShadowCompr=50', 'CurveMode=Standard', 'CurveMode2=Standard', `Curve=${curva(CURVA_MF)}`, 'Curve2=0;', '',
+    'HighlightCompr=58', 'HighlightComprThreshold=0', 'ShadowCompr=50', 'CurveMode=Standard', 'CurveMode2=Standard', `Curve=${curva(CURVA_MF)}`, 'Curve2=0;', '',
     '[HLRecovery]', 'Enabled=true', 'Method=Coloropp', '',
-    '[Shadows & Highlights]', 'Enabled=true', 'Highlights=30', 'HighlightTonalWidth=70', 'Shadows=20', 'ShadowTonalWidth=30', 'Radius=40', 'Lab=false', '',
+    '[Shadows & Highlights]', 'Enabled=true', 'Highlights=42', 'HighlightTonalWidth=75', `Shadows=${gn.interna ? 32 : 20}`, 'ShadowTonalWidth=30', 'Radius=40', 'Lab=false', '',
     '[Vibrance]', 'Enabled=true', `Pastels=${pb ? 0 : 4}`, `Saturated=${pb ? 0 : -10}`, 'PSThreshold=0;75;', 'ProtectSkins=true', 'AvoidColorShift=true', 'PastSatTog=true', '',
     // quente e natural: um pouco mais de vermelho, menos azul (meios-tons âmbar)
     '[RGB Curves]', 'Enabled=true', 'LumaMode=false',
     `rCurve=${pb ? '0;' : ganho(gn.r)}`, 'gCurve=0;', `bCurve=${pb ? '0;' : ganho(gn.b)}`, '',
     // verdes contidos (canal verde da saturação por cor do HSV)
-    '[HSV Equalizer]', 'Enabled=true', 'HCurve=0;', `SCurve=${pb ? '0;' : '1;0.0;0.50;0.35;0.35;0.2;0.50;0.35;0.35;0.36;0.38;0.35;0.35;0.48;0.40;0.35;0.35;0.62;0.50;0.35;0.35;'}`, 'VCurve=0;', '',
+    '[HSV Equalizer]', 'Enabled=true', 'HCurve=0;', `SCurve=${pb ? '0;' : gn.interna ? SAT_INTERNA : SAT_EXTERNA}`, 'VCurve=0;', '',
+    ...(Math.abs(giro) >= 0.3 ? ['[Rotation]', `Degree=${Number(giro).toFixed(1)}`, '', '[Common Properties for Transformations]', 'AutoFill=true', ''] : []),
     '[Sharpening]', 'Enabled=true', 'Method=usm', 'Radius=0.5', 'Amount=90', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', '',
-    '[PCVignette]', 'Enabled=true', 'Strength=-0.25', 'Feather=70', 'Roundness=50', '',
+    '[PCVignette]', 'Enabled=true', 'Strength=-0.40', 'Feather=70', 'Roundness=50', '',
     '[Resize]', 'Enabled=true', 'Scale=1', 'AppliesTo=Cropped area', 'Method=Lanczos', 'DataSpecified=4', `Width=${lado}`, `Height=${lado}`, `LongEdge=${lado}`, `ShortEdge=${lado}`, 'AllowUpscaling=false', '',
     '[PostResizeSharpening]', 'Enabled=true', 'Contrast=15', 'Method=rld', 'Radius=0.5', 'Amount=150', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', 'DeconvRadius=0.45', 'DeconvAmount=60', 'DeconvDamping=0', 'DeconvIterations=100', '',
     '[Color Management]', 'OutputProfile=RTv4_sRGB', 'OutputProfileIntent=Relative', 'OutputBPC=true', '',
@@ -104,7 +123,7 @@ export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena
 
 // Grão de filme leve e quase imperceptível (mais nos meios-tons, nada nas luzes e sombras extremas). forca 1 = padrão Monte Filmes
 export async function granular(origem, destino, forca = 1) {
-  const img = sharp(origem);
+  const img = sharp(await fsp.readFile(origem));
   const { data, info } = await img.clone().removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const W = info.width, H = info.height, w = Math.ceil(W / 1.6), h = Math.ceil(H / 1.6);
   // ruído em resolução menor e ampliado: o grão fica com ~1,5 px, como filme, e não como ruído digital
@@ -120,7 +139,10 @@ export async function granular(origem, destino, forca = 1) {
     const d = (ruido[j] - 128) * amp * (peso > 0 ? peso : 0);
     for (let c = 0; c < 3; c++) { const v = data[i + c] + d; data[i + c] = v < 0 ? 0 : v > 255 ? 255 : v; }
   }
-  await sharp(data, { raw: { width: W, height: H, channels: 3 } }).withMetadata({ icc: 'srgb' }).jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(destino);
+  // grava num arquivo ao lado e troca (no Windows o sharp mantém o original aberto) e mantém o EXIF (data, câmera) para ligar a foto ao RAW
+  const tmp = destino + '.tmp.jpg';
+  await sharp(await fsp.readFile(origem)).composite([{ input: data, raw: { width: W, height: H, channels: 3 }, left: 0, top: 0 }]).keepExif().keepIccProfile().jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(tmp);
+  await fsp.rename(tmp, destino);
 }
 
 const rodar = (cmd, args) => new Promise((ok, falha) => {
@@ -134,13 +156,27 @@ export async function revelar(cli, arquivo, destino, ajustes = {}) {
   try {
     const pp3 = path.join(pasta, 'monte-filmes.pp3');
     const cena = ajustes.cena !== undefined ? ajustes.cena : await medirCena(arquivo);
-    await fsp.writeFile(pp3, perfil({ ...ajustes, cena }));
-    const tmp = path.join(pasta, 'saida.jpg');
-    // -d: perfil padrão por baixo, -p: estilo Monte Filmes por cima, -j92: qualidade 92, -Y: sobrescreve, -c: arquivo (sempre por último)
-    await rodar(cli, ['-q', '-Y', '-d', '-p', pp3, '-o', tmp, '-j92', '-js3', '-c', arquivo]);
-    if (!fs.existsSync(tmp)) throw new Error('o RawTherapee não gerou o JPG');
-    if (ajustes.grao === 0) await fsp.copyFile(tmp, destino);
-    else await granular(tmp, destino, ajustes.grao ?? 1);
+    const giro = ajustes.giro !== undefined ? ajustes.giro : await medirInclinacao(arquivo);
+    // Endireitar obriga a cortar um pouco as bordas. Regra do Lucas: o arquivo principal fica SEM corte (original intacto)
+    // e a versão endireitada e cortada é uma cópia à parte, na subpasta Endireitadas, com "-endireitada" no nome.
+    const torta = Math.abs(giro) >= 0.3;
+    const gerar = async (g, alvo) => {
+      await fsp.writeFile(pp3, perfil({ ...ajustes, cena, giro: g }));
+      const tmp = path.join(pasta, 'saida.jpg');
+      await fsp.rm(tmp, { force: true });
+      // -d: perfil padrão por baixo, -p: estilo Monte Filmes por cima, -j92: qualidade 92, -Y: sobrescreve, -c: arquivo (sempre por último)
+      await rodar(cli, ['-q', '-Y', '-d', '-p', pp3, '-o', tmp, '-j92', '-js3', '-c', arquivo]);
+      if (!fs.existsSync(tmp)) throw new Error('o RawTherapee não gerou o JPG');
+      await fsp.mkdir(path.dirname(alvo), { recursive: true });
+      if (ajustes.grao === 0) await fsp.copyFile(tmp, alvo);
+      else await granular(tmp, alvo, ajustes.grao ?? 1);
+    };
+    await gerar(0, destino);
+    if (torta && ajustes.info) {
+      const copia = path.join(path.dirname(destino), 'Endireitadas', path.basename(destino, '.jpg') + '-endireitada.jpg');
+      await gerar(giro, copia);
+      ajustes.info.endireitada = copia; ajustes.info.giro = giro;
+    }
     return destino;
   } finally { await fsp.rm(pasta, { recursive: true, force: true }).catch(() => {}); }
 }
@@ -154,7 +190,7 @@ export async function revelarLista(cli, fotos, { iniciais, etapa = 'previa', sai
     while (i < fotos.length) {
       const k = i++, f = fotos[k];
       const destino = path.join(saida, nomeFinal(iniciais, k + 1, etapa));
-      try { await revelar(cli, f.arquivo, destino, { exp: f.exp, temp: f.temp, pb: !!f.pb, lado }); feitos[k] = { ...f, jpg: destino }; } catch (e) { erros.push({ ...f, erro: e.message }); }
+      const info = {}; try { await revelar(cli, f.arquivo, destino, { exp: f.exp, temp: f.temp, pb: !!f.pb, lado, info }); feitos[k] = { ...f, jpg: destino, ...(info.endireitada ? { endireitada: info.endireitada, giro: info.giro } : {}) }; } catch (e) { erros.push({ ...f, erro: e.message }); }
       prontas++; if (aoAvancar) await aoAvancar(prontas, fotos.length);
     }
   }));
