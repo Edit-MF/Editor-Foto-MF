@@ -149,13 +149,15 @@ async function gravarLote(lote) {
     try { limpeza = await import('./limpeza.js'); } catch (e) { semLimpeza = ' · limpeza indisponível: ' + e.message; }
     for (const [k, f] of feitos.entries()) {
       f.limpezas = '';
-      if (!limpeza || !f.limpar) continue;
+      if (limpeza && f.ceu !== false) { try { const c = await limpeza.recuperarCeu(f.jpg, f.jpg); if (c.mudou) f.limpezas = 'Céu recuperado · '; } catch (e) { log('⚠ céu de', path.basename(f.jpg), e.message); } }
+      if (!limpeza || !f.limpar) { f.limpezas = f.limpezas.replace(/ · $/, ''); continue; }
       await prog(`Limpando: ${k + 1} de ${feitos.length}`, k + 1, feitos.length);
       try {
         // o que o programa acha sozinho + as áreas que a equipe marcou no site
         const sug = [...await limpeza.sugerir(f.jpg), ...(f.areas || []).map((caixa) => ({ nome: 'área marcada', caixa, exata: false }))];
-        if (sug.length) { await limpeza.limpar(f.jpg, f.jpg, sug); f.limpezas = 'Tirei: ' + [...new Set(sug.map((x) => x.nome))].join(', '); limpas++; }
+        if (sug.length) { await limpeza.limpar(f.jpg, f.jpg, sug); f.limpezas = f.limpezas + 'Tirei: ' + [...new Set(sug.map((x) => x.nome))].join(', '); limpas++; }
       } catch (e) { log('⚠ limpeza de', path.basename(f.jpg), e.message); if (!semLimpeza) semLimpeza = ' · limpeza falhou em algumas fotos: ' + e.message; }
+      f.limpezas = f.limpezas.replace(/ · $/, '');
     }
     // manda a miniatura do JPG final para a revisão no site
     for (let i = 0; i < feitos.length; i += 10) {
