@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { listarFotos, medir, darEstrelas, RAW } from './analise.js';
 import { gravar } from './xmp.js';
 import sharp from 'sharp';
-import { acharRawTherapee, revelarLista, pastaSaida, nomeFinal } from './revelar.js';
+import { acharRawTherapee, revelarLista, revelar as revelarUma, LADO, pastaSaida, nomeFinal } from './revelar.js';
 import { prepararCameras, sincronizar } from './sincronizar.js';
 import * as drive from './drive.js';
 
@@ -149,7 +149,18 @@ async function gravarLote(lote) {
     try { limpeza = await import('./limpeza.js'); } catch (e) { semLimpeza = ' · limpeza indisponível: ' + e.message; }
     for (const [k, f] of feitos.entries()) {
       f.limpezas = f.endireitada ? `Horizonte torto (${Math.abs(f.giro)}°): o original está sem corte; cópia endireitada e cortada em Endireitadas · ` : '';
-      if (limpeza && f.ceu !== false) { try { const c = await limpeza.recuperarCeu(f.jpg, f.jpg); if (c.mudou) f.limpezas = 'Céu recuperado · '; } catch (e) { log('⚠ céu de', path.basename(f.jpg), e.message); } }
+      if (limpeza && f.ceu !== false) {
+        // céu claro: revela o mesmo RAW uma parada mais escura e mistura só no fundo (os noivos ficam como estão). Antes da limpeza, para a versão escura não trazer de volta tripé e pedestal
+        try {
+          if (await limpeza.fracaoClara(f.jpg) >= 0.03) {
+            const esc = f.jpg.replace(/\.jpg$/i, '.escuro.jpg');
+            await revelarUma(cli, f.arquivo, esc, { exp: (Number(f.exp) || 0) - 1, temp: f.temp, pb: !!f.pb, lado: LADO[etapa === 'completa' ? 'completa' : 'previa'], grao: 0, giro: 0 });
+            const c = await limpeza.recuperarCeu(f.jpg, f.jpg, { escuro: esc });
+            fs.rmSync(esc, { force: true });
+            if (c.mudou) f.limpezas += 'Céu recuperado · ';
+          }
+        } catch (e) { log('⚠ céu de', path.basename(f.jpg), e.message); }
+      }
       if (!limpeza || !f.limpar) { f.limpezas = f.limpezas.replace(/ · $/, ''); continue; }
       await prog(`Limpando: ${k + 1} de ${feitos.length}`, k + 1, feitos.length);
       try {

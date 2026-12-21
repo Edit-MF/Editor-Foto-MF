@@ -107,7 +107,7 @@ ok(atraso(T(15, 40, 0), '15:42:10') === 130000 && atraso(T(0, 5), '23:55') === -
   await sharp(Buffer.from(svg)).rotate(2, { background: '#889' }).jpeg().toFile(path.join(d, 'torta.jpg'));
   await sharp(Buffer.from(svg)).jpeg().toFile(path.join(d, 'reta.jpg'));
   const g = await medirInclinacao(path.join(d, 'torta.jpg'));
-  ok(g < -1.5 && g > -2.8 && (await medirInclinacao(path.join(d, 'reta.jpg'))) === 0, 'Acha o horizonte torto (2°) e não mexe na foto reta');
+  ok(g > 1.5 && g < 2.8 && (await medirInclinacao(path.join(d, 'reta.jpg'))) === 0, 'Acha o horizonte torto (2°) e não mexe na foto reta');
 }
 
 {

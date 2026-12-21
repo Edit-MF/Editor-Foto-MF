@@ -56,14 +56,14 @@ export async function medirCena(arquivo) {
 }
 
 // Mede quantos graus a foto está torta (horizonte, prédios, colunas) na prévia da câmera. 0 = deixa como está.
-// O medidor lê uns 15% a menos que o real, então compensa. No RawTherapee, Degree positivo gira no sentido anti-horário.
+// O medidor lê uns 15% a menos que o real, então compensa. No RawTherapee, Degree positivo gira no sentido anti-horário, que é o que desfaz uma inclinação horária.
 export async function medirInclinacao(arquivo) {
   try {
     const buf = await fsp.readFile(arquivo);
     const p = /\.jpe?g$/i.test(arquivo) ? buf : previas(buf)[0];
     if (!p) return 0;
     const r = await anguloParaEndireitar(p);
-    return Math.round(-r.graus * 1.15 * 10) / 10 || 0;
+    return Math.round(r.graus * 1.15 * 10) / 10 || 0; // conferido em fotos reais no RawTherapee: Degree = +ângulo medido endireita
   } catch { return 0; }
 }
 

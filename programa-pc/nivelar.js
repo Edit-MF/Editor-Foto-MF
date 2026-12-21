@@ -4,7 +4,7 @@
 import sharp from 'sharp';
 
 const LIM = 6;          // procura inclinações de até 6 graus
-const MIN_CORRIGIR = 0.4; // abaixo disso não vale girar
+const MIN_CORRIGIR = 0.5; // abaixo disso não vale girar
 const MAX_CORRIGIR = 5;
 
 // rgb cinza em w×h → { angulo (graus, + = a foto está girada no sentido horário), confianca }
@@ -49,7 +49,7 @@ export async function anguloParaEndireitar(jpg) {
   try {
     const { data, info } = await sharp(jpg).rotate().resize(1100, 1100, { fit: 'inside' }).greyscale().raw().toBuffer({ resolveWithObject: true });
     const r = inclinacao(data, info.width, info.height);
-    if (r.confianca < 4 || r.perto < 0.05) return { graus: 0, ...r };
+    if (r.confianca < 1.8 || r.perto < 0.04) return { graus: 0, ...r };
     if (Math.abs(r.angulo) < MIN_CORRIGIR || Math.abs(r.angulo) > MAX_CORRIGIR) return { graus: 0, ...r };
     return { graus: Math.round(r.angulo * 10) / 10, ...r };
   } catch { return { graus: 0, confianca: 0 }; }

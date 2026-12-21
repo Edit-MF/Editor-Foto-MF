@@ -188,14 +188,22 @@ export async function limpar(entrada, saida, areas) {
   await fsp.rename(tmp, saida);
 }
 
-// Céu e fundo claros demais: acha os noivos (e quem estiver no quadro), faz uma máscara deles e escurece só o fundo claro, sem mexer neles.
-// Devolve { mudou, fracao } (fração da foto que era fundo claro). Só mexe se houver fundo claro de verdade (céu estourado).
-export async function recuperarCeu(entrada, saida, { forca = 0.30 } = {}) {
+// Céu e fundo claros demais. Escurecer o JPG deixa o céu estourado cinza e chapado, então o certo é usar uma SEGUNDA revelação do mesmo RAW,
+// uma parada mais escura (`escuro`, caminho do JPG), e misturar só no fundo claro, usando a máscara dos noivos para não mexer neles.
+// Devolve { mudou, fracao }. Sem `escuro` não faz nada.
+export async function fracaoClara(jpg) {
+  const { data } = await sharp(await fsp.readFile(jpg)).rotate().resize(300, 300, { fit: 'inside' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  let n = 0; for (let p = 0; p < data.length; p += 3) if (data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114 > 215) n++;
+  return n / (data.length / 3);
+}
+export async function recuperarCeu(entrada, saida, { forca = 1, escuro = null } = {}) {
+  if (!escuro) return { mudou: false, fracao: 0 };
   const t = await tf();
   if (!_det) _det = await t.pipeline('zero-shot-object-detection', 'Xenova/owlv2-base-patch16-ensemble', { dtype: 'q8' });
   const buf = await fsp.readFile(entrada);
   const { data, info } = await sharp(buf).rotate().removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const W = info.width, H = info.height;
+  const esc = await sharp(await fsp.readFile(escuro)).rotate().removeAlpha().resize(W, H, { fit: 'fill' }).raw().toBuffer();
   const img = await tmpJpg(buf);
   const achados = (await _det(img, ['a bride', 'a groom', 'a person'], { threshold: 0.2 })).filter((a) => (a.box.xmax - a.box.xmin) * (a.box.ymax - a.box.ymin) / (img.width * img.height) < 0.9);
   const caixas = [];
@@ -205,20 +213,19 @@ export async function recuperarCeu(entrada, saida, { forca = 0.30 } = {}) {
   }
   const gente = Buffer.alloc(W * H);
   for (const c of caixas.slice(0, 6)) {
-    try { const r = await mascaraDe(buf, W, H, c); if (r.n > 50) for (let i = 0; i < gente.length; i++) if (r.mascara[i]) gente[i] = 255; } catch { /* sem máscara desta pessoa: usa a caixa */ const x0 = Math.floor(c[0] * W), x1 = Math.ceil(c[2] * W); for (let y = Math.floor(c[1] * H); y < Math.ceil(c[3] * H); y++) gente.fill(255, y * W + x0, y * W + x1); }
+    try { const r = await mascaraDe(buf, W, H, c); if (r.n > 50) for (let i = 0; i < gente.length; i++) if (r.mascara[i]) gente[i] = 255; } catch { const x0 = Math.floor(c[0] * W), x1 = Math.ceil(c[2] * W); for (let y = Math.floor(c[1] * H); y < Math.ceil(c[3] * H); y++) gente.fill(255, y * W + x0, y * W + x1); }
   }
-  // borra a borda da máscara para a transição ficar invisível
   const suave = await sharp(gente, { raw: { width: W, height: H, channels: 1 } }).blur(Math.max(2, W * 0.004)).extractChannel(0).raw().toBuffer();
   const out = Buffer.from(data);
   let claros = 0;
   for (let i = 0, p = 0; i < suave.length; i++, p += 3) {
-    const y = (data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114);
+    const y = data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114;
     const fundo = 1 - suave[i] / 255;
-    if (fundo <= 0 || y < 175) continue;
-    const s = Math.min(1, (y - 175) / 70); // 0 em 175, 1 em 245 ou mais
+    if (fundo <= 0 || y < 150) continue;
+    const s = Math.min(1, (y - 150) / 85); // 0 em 150, 1 em 235 ou mais
     if (y > 215 && fundo > 0.5) claros++;
-    const f = 1 - forca * s * s * (3 - 2 * s) * fundo;
-    out[p] = data[p] * f; out[p + 1] = data[p + 1] * f; out[p + 2] = data[p + 2] * f;
+    const w = forca * s * s * (3 - 2 * s) * fundo;
+    for (let c = 0; c < 3; c++) out[p + c] = data[p + c] * (1 - w) + esc[p + c] * w;
   }
   const fracao = claros / (W * H);
   if (fracao < 0.03) return { mudou: false, fracao };
