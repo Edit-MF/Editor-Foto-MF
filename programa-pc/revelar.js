@@ -70,14 +70,14 @@ export async function medirInclinacao(arquivo) {
 // Ganhos de cor por canal: luz quente (interna) é puxada para perto do neutro, mantendo um pouco do clima; luz de dia ganha só um leve calor
 // interna: quanto tirar do amarelo na luz quente (0 = deixa como a câmera, 1 = quase neutro)
 // Regra do estilo Monte Filmes. interna: null = automático pela cor da luz. Externa: saturação -12 (opção B, "mais suave", escolhida pelo Lucas)
-export const ESTILO = { interna: null, alvoInterna: 1.06, saturacao: -12 };
+export const ESTILO = { interna: null, alvoInterna: 1.09, saturacao: -6 };
 export function ganhos(cena, temp = 0, interna = ESTILO.interna) {
   const ajuste = 1 + (Number(temp) || 0) / 100; // ajuste da equipe: +10 = 10% mais quente
   const rb = cena?.rb || 1;
   const INTERNA = 1.10;
   // escolha do Lucas (teste Luiza e Pedro): luz bem amarela (rb 1,39) = opção B (0,35); luz quente moderada (rb 1,17) = opção C (0,6)
   const forca = interna ?? Math.max(0.35, Math.min(0.6, 0.6 - ((rb - 1.17) / (1.39 - 1.17)) * 0.25));
-  let c = rb > INTERNA ? Math.pow(ESTILO.alvoInterna / rb, forca) : 1.03; // c < 1 esfria, c > 1 aquece
+  let c = rb > INTERNA ? Math.pow(ESTILO.alvoInterna / rb, forca) : 1.06; // c < 1 esfria, c > 1 aquece
   c *= ajuste;
   return { r: Math.sqrt(c), b: 1 / Math.sqrt(c), interna: rb > INTERNA };
 }
@@ -96,9 +96,9 @@ export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena
   const linhas = [
     '[Version]', 'AppVersion=5.10', 'Version=349', '',
     '[Exposure]', 'Auto=false', `Compensation=${(0.15 + luz).toFixed(2)}`, 'Brightness=0', 'Contrast=4', `Saturation=${saturacao}`, 'Black=0',
-    'HighlightCompr=45', 'HighlightComprThreshold=0', 'ShadowCompr=50', 'CurveMode=Standard', 'CurveMode2=Standard', `Curve=${curva(CURVA_MF)}`, 'Curve2=0;', '',
+    'HighlightCompr=58', 'HighlightComprThreshold=0', 'ShadowCompr=50', 'CurveMode=Standard', 'CurveMode2=Standard', `Curve=${curva(CURVA_MF)}`, 'Curve2=0;', '',
     '[HLRecovery]', 'Enabled=true', 'Method=Coloropp', '',
-    '[Shadows & Highlights]', 'Enabled=true', 'Highlights=30', 'HighlightTonalWidth=70', `Shadows=${gn.interna ? 32 : 20}`, 'ShadowTonalWidth=30', 'Radius=40', 'Lab=false', '',
+    '[Shadows & Highlights]', 'Enabled=true', 'Highlights=42', 'HighlightTonalWidth=75', `Shadows=${gn.interna ? 32 : 20}`, 'ShadowTonalWidth=30', 'Radius=40', 'Lab=false', '',
     '[Vibrance]', 'Enabled=true', `Pastels=${pb ? 0 : 4}`, `Saturated=${pb ? 0 : -10}`, 'PSThreshold=0;75;', 'ProtectSkins=true', 'AvoidColorShift=true', 'PastSatTog=true', '',
     // quente e natural: um pouco mais de vermelho, menos azul (meios-tons âmbar)
     '[RGB Curves]', 'Enabled=true', 'LumaMode=false',
@@ -107,7 +107,7 @@ export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena
     '[HSV Equalizer]', 'Enabled=true', 'HCurve=0;', `SCurve=${pb ? '0;' : gn.interna ? SAT_INTERNA : SAT_EXTERNA}`, 'VCurve=0;', '',
     ...(Math.abs(giro) >= 0.3 ? ['[Rotation]', `Degree=${Number(giro).toFixed(1)}`, '', '[Common Properties for Transformations]', 'AutoFill=true', ''] : []),
     '[Sharpening]', 'Enabled=true', 'Method=usm', 'Radius=0.5', 'Amount=90', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', '',
-    '[PCVignette]', 'Enabled=true', 'Strength=-0.25', 'Feather=70', 'Roundness=50', '',
+    '[PCVignette]', 'Enabled=true', 'Strength=-0.40', 'Feather=70', 'Roundness=50', '',
     '[Resize]', 'Enabled=true', 'Scale=1', 'AppliesTo=Cropped area', 'Method=Lanczos', 'DataSpecified=4', `Width=${lado}`, `Height=${lado}`, `LongEdge=${lado}`, `ShortEdge=${lado}`, 'AllowUpscaling=false', '',
     '[PostResizeSharpening]', 'Enabled=true', 'Contrast=15', 'Method=rld', 'Radius=0.5', 'Amount=150', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', 'DeconvRadius=0.45', 'DeconvAmount=60', 'DeconvDamping=0', 'DeconvIterations=100', '',
     '[Color Management]', 'OutputProfile=RTv4_sRGB', 'OutputProfileIntent=Relative', 'OutputBPC=true', '',
