@@ -8,6 +8,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { q, DATA_DIR } from './db.js';
 import { html, raw, dmy, dmyHm, back } from './util.js';
 import { precisaLogin } from './auth.js';
@@ -351,7 +352,9 @@ router.get('/galeria/:nome', (req, res, next) => {
   if (!nome || !fs.existsSync(dir)) return next();
   const arqs = fs.readdirSync(dir).filter((a) => /\.jpg$/.test(a)).sort();
   res.send(layout(req, 'lotes', `Galeria ${nome}`, html`<h1>Galeria <em>${nome}</em></h1><p class="sub">Toque numa foto para abrir em tamanho grande. Segure para salvar.</p><p><a class="btn" href="/galeria/${nome}/slides">▶ Ver em slides</a></p>
-<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px">${arqs.map((a) => html`<a href="/galeria/${nome}/${a}"><img src="/galeria/${nome}/${a}" alt="${a}" loading="lazy" style="width:100%;border-radius:8px;display:block"></a>`)}</div>`));
+<div class="row" style="gap:10px;flex-wrap:wrap;margin:0 0 14px"><a class="btn o" href="/galeria/${nome}/todas.zip">⬇ Baixar todas (.zip)</a></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px">${arqs.map((a) => html`<figure style="margin:0"><a href="/galeria/${nome}/${a}"><img src="/galeria/${nome}/${a}" alt="${a}" loading="lazy" style="width:100%;border-radius:8px;display:block"></a><a class="btn o xs" style="width:100%;margin-top:6px;text-align:center" href="/galeria/${nome}/${a}?baixar=1" download="${a}">⬇ Baixar</a></figure>`)}</div>
+<p class="sub" style="font-size:12px;margin-top:14px">No iPhone: o arquivo vai para o app Arquivos. Para salvar nas Fotos, abra a foto e segure o dedo nela. O .zip também abre no app Arquivos.</p>`));
 });
 router.get('/galeria/:nome/slides', (req, res, next) => {
   const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
@@ -362,21 +365,51 @@ router.get('/galeria/:nome/slides', (req, res, next) => {
 #v{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}#v img{max-width:100vw;max-height:100vh;max-height:100dvh;object-fit:contain;transition:opacity .6s}
 #b{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;gap:10px;justify-content:center;align-items:center;font-size:14px;opacity:.85}
 #b button{background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:20px;padding:10px 16px;font-size:15px}#c{min-width:48px;text-align:center}</style></head><body>
-<div id="v"><img id="i" alt=""></div><div id="b"><button id="p">◀</button><span id="c"></span><button id="n">▶</button><button id="a">⏸</button></div>
+<div id="v"><img id="i" alt=""></div><div id="b"><button id="p">◀</button><span id="c"></span><button id="n">▶</button><button id="a">⏸</button><a id="d" download style="background:rgba(255,255,255,.18);color:#fff;border-radius:20px;padding:10px 16px;font-size:15px;text-decoration:none">⬇</a></div>
 <script>(function(){var L=${JSON.stringify(arqs)},k=0,play=true,t=null,i=document.getElementById('i'),c=document.getElementById('c');
-function ir(n){k=(n+L.length)%L.length;i.style.opacity=0;setTimeout(function(){i.src=L[k];c.textContent=(k+1)+' / '+L.length},200)}
+function ir(n){k=(n+L.length)%L.length;i.style.opacity=0;setTimeout(function(){i.src=L[k];c.textContent=(k+1)+' / '+L.length;document.getElementById('d').href=L[k]+'?baixar=1'},200)}
 i.onload=function(){i.style.opacity=1};
 function arma(){clearInterval(t);if(play)t=setInterval(function(){ir(k+1)},4000)}
 document.getElementById('n').onclick=function(e){e.stopPropagation();ir(k+1);arma()};document.getElementById('p').onclick=function(e){e.stopPropagation();ir(k-1);arma()};
+document.getElementById('d').onclick=function(e){e.stopPropagation()};
 document.getElementById('a').onclick=function(e){e.stopPropagation();play=!play;this.textContent=play?'⏸':'▶▶';arma()};
 document.getElementById('v').onclick=function(e){ir(e.clientX<innerWidth/3?k-1:k+1);arma()};
 document.onkeydown=function(e){if(e.key==='ArrowRight')ir(k+1);if(e.key==='ArrowLeft')ir(k-1)};
 ir(0);arma()})()</script></body></html>`);
 });
+// ZIP sem compressão (JPG já é comprimido): cabeçalho local + dados de cada foto e diretório central no fim
+function zipar(res, dir, arqs, nomeZip) {
+  res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${nomeZip}"` });
+  const central = []; let pos = 0;
+  const enviar = (b) => { res.write(b); pos += b.length; };
+  for (const a of arqs) {
+    const dados = fs.readFileSync(path.join(dir, a)), nm = Buffer.from(a), crc = zlib.crc32(dados);
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0800, 6); h.writeUInt16LE(0, 8); h.writeUInt16LE(0, 10); h.writeUInt16LE(0x21, 12);
+    h.writeUInt32LE(crc, 14); h.writeUInt32LE(dados.length, 18); h.writeUInt32LE(dados.length, 22); h.writeUInt16LE(nm.length, 26); h.writeUInt16LE(0, 28);
+    central.push({ nm, crc, tam: dados.length, off: pos });
+    enviar(h); enviar(nm); enviar(dados);
+  }
+  const ini = pos;
+  for (const c of central) {
+    const h = Buffer.alloc(46); h.writeUInt32LE(0x02014b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(20, 6); h.writeUInt16LE(0x0800, 8); h.writeUInt16LE(0, 10); h.writeUInt16LE(0, 12); h.writeUInt16LE(0x21, 14);
+    h.writeUInt32LE(c.crc, 16); h.writeUInt32LE(c.tam, 20); h.writeUInt32LE(c.tam, 24); h.writeUInt16LE(c.nm.length, 28); h.writeUInt32LE(c.off, 42);
+    enviar(h); enviar(c.nm);
+  }
+  const fim = Buffer.alloc(22); fim.writeUInt32LE(0x06054b50, 0); fim.writeUInt16LE(central.length, 8); fim.writeUInt16LE(central.length, 10); fim.writeUInt32LE(pos - ini, 12); fim.writeUInt32LE(ini, 16);
+  res.end(fim);
+}
+router.get('/galeria/:nome/todas.zip', (req, res, next) => {
+  const nome = nomeG(req.params.nome), dir = path.join(GALERIA, nome);
+  if (!nome || !fs.existsSync(dir)) return next();
+  const arqs = fs.readdirSync(dir).filter((a) => /\.jpg$/.test(a)).sort();
+  if (!arqs.length) return next();
+  zipar(res, dir, arqs, `${nome}.zip`);
+});
 router.get('/galeria/:nome/:arq', (req, res, next) => {
   const nome = nomeG(req.params.nome), arq = String(req.params.arq);
   if (!nome || !/^[\w-]+\.jpg$/.test(arq)) return next();
   const f = path.join(GALERIA, nome, arq); if (!fs.existsSync(f)) return next();
+  if (req.query.baixar) res.set('Content-Disposition', `attachment; filename="${arq}"`);
   res.set('Cache-Control', 'private, max-age=3600').type('jpg').sendFile(f);
 });
 router.get('/mini/:id', (req, res, next) => {
