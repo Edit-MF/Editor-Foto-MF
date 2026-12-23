@@ -15,6 +15,7 @@ import { html, raw, dmy, dmyHm, back } from './util.js';
 import { precisaLogin } from './auth.js';
 import { layout } from './layout.js';
 import { criarRecuperacao } from './equipe.js';
+import { lerPreset, limparPreset, tabela, aplicarTabela, ganhos, luzDoPreset } from '../programa-pc/preset.js';
 import { entenderBriefing, temClaude } from './briefing.js';
 
 q.exec(`CREATE TABLE IF NOT EXISTS lotes(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, iniciais TEXT DEFAULT '', data_evento TEXT, pasta TEXT NOT NULL,
@@ -25,9 +26,13 @@ CREATE TABLE IF NOT EXISTS fotos(id INTEGER PRIMARY KEY, lote_id INTEGER NOT NUL
   estrelas INTEGER DEFAULT 3, estrelas_auto INTEGER DEFAULT 3, motivo TEXT DEFAULT '', grupo INTEGER DEFAULT 0, grupo_n INTEGER DEFAULT 1,
   nitidez REAL, luz REAL, tirada_em TEXT, w INTEGER, h INTEGER, thumb TEXT, depois TEXT, depois_pb TEXT, mudou_por TEXT,
   exp REAL DEFAULT 0, temp INTEGER DEFAULT 0, pb INTEGER, editou_por TEXT, UNIQUE(lote_id, arquivo));
+CREATE TABLE IF NOT EXISTS presets(id INTEGER PRIMARY KEY, nome TEXT NOT NULL UNIQUE, dados TEXT NOT NULL, versao INTEGER DEFAULT 1, ativo INTEGER DEFAULT 1,
+  criado_por TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS fotos_lote ON fotos(lote_id, ordem);`);
 // colunas novas: a edição de verdade (JPG revelado), limpeza e o link da entrega no drive
-for (const [t, c] of [['fotos', 'final TEXT'], ['fotos', 'limpar INTEGER DEFAULT 1'], ['fotos', "limpezas TEXT DEFAULT ''"], ['lotes', 'link TEXT'], ['lotes', 'entregue_at TEXT'], ['lotes', 'aprovado_por TEXT'], ['lotes', 'local TEXT'], ['fotos', 'camera TEXT'], ['fotos', "areas TEXT DEFAULT ''"], ['lotes', "detalhes TEXT DEFAULT '{}'"]]) {
+for (const [t, c] of [['fotos', 'final TEXT'], ['fotos', 'limpar INTEGER DEFAULT 1'], ['fotos', "limpezas TEXT DEFAULT ''"], ['lotes', 'link TEXT'], ['lotes', 'entregue_at TEXT'], ['lotes', 'aprovado_por TEXT'], ['lotes', 'local TEXT'], ['fotos', 'camera TEXT'], ['fotos', "areas TEXT DEFAULT ''"], ['lotes', "detalhes TEXT DEFAULT '{}'"],
+  // branco e luz por cena, medidos pelo computador: número da cena, cor da luz da cena, ajuste fino da foto e exposição automática
+  ['fotos', 'cena INTEGER'], ['fotos', 'rb REAL'], ['fotos', 'gb REAL'], ['fotos', 'aj REAL'], ['fotos', 'luz_auto REAL']]) {
   try { q.exec(`ALTER TABLE ${t} ADD COLUMN ${c}`); } catch {}
 }
 
@@ -44,6 +49,14 @@ export const STATUS = {
 };
 const ETAPA = { previa: 'Prévia', completa: 'Entrega completa' };
 const ESTILO = { cor: 'Monte Filmes', pb: 'Preto e branco' };
+// Estilo do lote: 'cor', 'pb' ou 'p7' (o preset de número 7, enviado pela equipe)
+const presetDe = (estilo) => {
+  const m = /^p(\d+)$/.exec(estilo || ''), x = m && q.get('SELECT * FROM presets WHERE id=?', Number(m[1]));
+  if (!x) return null;
+  let dados = null; try { dados = limparPreset(JSON.parse(x.dados)); } catch {}
+  return dados && { ...x, dados };
+};
+const estilosPara = (l) => [...Object.entries(ESTILO), ...q.all('SELECT id, nome FROM presets WHERE ativo=1 OR id=? ORDER BY id', Number(String(l.estilo).slice(1)) || 0).map((p) => ['p' + p.id, p.nome])];
 const diaMais = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 export const prazos = (l) => (/^\d{4}-\d{2}-\d{2}$/.test(l.data_evento || '') ? { previa: diaMais(l.data_evento, 7), completa: diaMais(l.data_evento, 45) } : null);
 // "Ana & Pedro" → "A&P" (nome das entregas: A&P-1.jpg na completa, A&P1.jpg na prévia)
@@ -439,12 +452,30 @@ router.get('/galeria/:nome/:arq', async (req, res, next) => {
     res.set(cabec).type('jpg').sendFile(alvo);
   } catch { res.set(cabec).type('jpg').sendFile(f); }
 });
-router.get('/mini/:id', (req, res, next) => {
-  const x = q.get('SELECT thumb, depois, depois_pb, final FROM fotos WHERE id=?', Number(req.params.id) || 0);
-  const t = req.query.v === 'final' ? x?.final : req.query.v === 'depois' ? x?.depois : req.query.v === 'pb' ? x?.depois_pb : x?.thumb;
+router.get('/mini/:id', async (req, res, next) => {
+  const x = q.get('SELECT thumb, depois, depois_pb, final, rb, aj, luz_auto FROM fotos WHERE id=?', Number(req.params.id) || 0);
+  const noPreset = /^(p\d+)(b?)$/.exec(req.query.v || '');
+  let t = req.query.v === 'final' ? x?.final : req.query.v === 'depois' ? x?.depois : req.query.v === 'pb' ? x?.depois_pb : x?.thumb;
   if (!t || !/^[\w-]+\/[\w-]+\.jpg$/.test(t)) return next();
+  if (noPreset) { const p = presetDe(noPreset[1]); if (!p) return next(); try { t = await previaPreset(x, p, !!noPreset[2]); } catch { return next(); } }
   res.set('Cache-Control', 'private, max-age=86400').type('jpg').sendFile(path.join(THUMBS, t));
 });
+// Miniatura com o visual do preset: a mesma tabela de cor, branco e luz que o computador usa no JPG final. Fica guardada em disco.
+const TABELAS = new Map(), LADO_TAB = 33;
+async function previaPreset(x, p, pb) {
+  const origem = path.join(THUMBS, x.thumb), chave = sha([p.id, p.versao, pb, x.rb, x.aj, x.luz_auto, fs.statSync(origem).mtimeMs].join('|')).slice(0, 10);
+  const nome = x.thumb.replace(/\.jpg$/, `-p${p.id}${pb ? 'b' : ''}-${chave}.jpg`), destino = path.join(THUMBS, nome);
+  if (fs.existsSync(destino)) return nome;
+  const kt = `${p.id}|${p.versao}|${pb}`;
+  if (!TABELAS.has(kt)) { if (TABELAS.size >= 8) TABELAS.delete(TABELAS.keys().next().value); TABELAS.set(kt, tabela(p.dados, LADO_TAB, { pb })); }
+  const { data, info } = await sharp(origem).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  const g = ganhos(x.rb ? { rb: x.rb, aj: x.aj } : null);
+  const px = aplicarTabela(data, TABELAS.get(kt), LADO_TAB, { r: g.r, b: g.b, ev: luzDoPreset(p.dados, x.luz_auto) });
+  const tmp = `${destino}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await sharp(px, { raw: { width: info.width, height: info.height, channels: 3 } }).jpeg({ quality: 76, mozjpeg: true }).toFile(tmp);
+  fs.renameSync(tmp, destino);
+  return nome;
+}
 
 const fotoOu404 = (req) => q.get('SELECT f.*, l.status FROM fotos f JOIN lotes l ON l.id=f.lote_id WHERE f.id=?', Number(req.params.id) || 0);
 router.post('/foto/:id', (req, res, next) => {
@@ -475,25 +506,37 @@ router.get('/lote/:id/edicao', (req, res, next) => {
   const fotos = q.all(`SELECT * FROM fotos WHERE ${naEdicao(l)} ORDER BY ordem LIMIT ? OFFSET ?`, POR_PAG_ED, (pg - 1) * POR_PAG_ED);
   const ajustadas = q.get(`SELECT COUNT(*) n FROM fotos WHERE ${naEdicao(l)} AND (exp!=0 OR temp!=0 OR pb IS NOT NULL)`).n;
   const trava = !mudavel(l), pbLote = l.estilo === 'pb', revisar = ['revisao', 'entregue', 'entregar'].includes(l.status);
+  const pre = presetDe(l.estilo), master = req.user.papel === 'master', vCor = pre ? `p${pre.id}&r=${pre.versao}` : 'depois', vPb = pre ? `p${pre.id}b&r=${pre.versao}` : 'pb';
+  const nCenas = q.get(`SELECT COUNT(DISTINCT cena) n FROM fotos WHERE ${naEdicao(l)}`).n, semCena = q.get(`SELECT COUNT(*) n FROM fotos WHERE ${naEdicao(l)} AND rb IS NULL`).n;
   const limpas = q.get(`SELECT COUNT(*) n FROM fotos WHERE ${naEdicao(l)} AND limpezas!='' AND limpar=1`).n;
   res.send(layout(req, 'lotes', `${l.nome} · Edição`, html`
 ${topo(l, revisar ? raw('Revise a edição <em>e aprove.</em>') : raw('A edição, <em>foto por foto.</em>'))}
 ${passos(l, 'edicao')}
-<div class="card ed-estilo"><div><h2>Estilo do lote</h2><p class="sub" style="margin:0;font-size:13px">${ETAPA[l.etapa] || 'Prévia'} · ${total} fotos${ajustadas ? ` · ${ajustadas} com ajuste próprio` : ''}</p></div>
-<form method="post" action="/lote/${l.id}/estilo" class="ed-et">${Object.entries(ESTILO).map(([k, t]) => html`<button name="estilo" value="${k}" class="chip${l.estilo === k ? ' s' : ''}"${trava ? raw(' disabled') : ''}>${t}</button>`)}</form></div>
+<div class="card ed-estilo"><div><h2>Estilo do lote</h2><p class="sub" style="margin:0;font-size:13px">${ETAPA[l.etapa] || 'Prévia'} · ${total} fotos${ajustadas ? ` · ${ajustadas} com ajuste próprio` : ''}${nCenas ? ` · ${nCenas} cena${nCenas > 1 ? 's' : ''} de luz` : ''}</p></div>
+<form method="post" action="/lote/${l.id}/estilo" class="ed-et">${estilosPara(l).map(([k, t]) => html`<button name="estilo" value="${k}" class="chip${l.estilo === k ? ' s' : ''}"${trava ? raw(' disabled') : ''}>${t}</button>`)}</form>
+${master ? html`<details class="ed-pre"><summary>Adicionar um preset do Lightroom</summary>
+<p class="sub">Escolha o arquivo .xmp do preset. Ele vira um estilo aqui, para qualquer lote. Enviar outro com o mesmo nome atualiza o estilo.</p>
+<div class="row" style="gap:10px;flex-wrap:wrap"><input type="file" id="pre-arq" accept=".xmp" aria-label="Arquivo .xmp do preset"><button type="button" class="btn xs" id="pre-env" data-lote="${l.id}">Adicionar</button>
+${pre?.ativo ? html`<form method="post" action="/presets/${pre.id}/tirar"><input type="hidden" name="lote" value="${l.id}"><button class="btn o xs">Tirar “${pre.nome}” da lista</button></form>` : ''}</div>
+<p class="sub" id="pre-st" role="status"></p></details>` : ''}</div>
+${pre ? html`<p class="sub" style="font-size:12px;margin:14px 0 0">Neste estilo, as cores vêm do preset. O computador acerta só o branco e a luz, iguais para a cena inteira, com um limite para não estourar o vestido nem passar do ponto no calor.${semCena ? ` ${semCena} foto(s) foram lidas antes desta função: para juntar por cena, clique em “Iniciar operação de novo” no briefing.` : ''}</p>` : ''}
 <p class="sub" style="font-size:12px;margin:14px 0 12px">${revisar ? html`Este é o JPG editado de verdade${limpas ? `, com limpeza em ${limpas} fotos` : ''}. Arraste a linha para comparar. Mude luz, cor, P&B ou a limpeza nas que precisar e peça para refazer.` : 'Arraste a linha para comparar. O depois aqui é uma prévia rápida: a edição de verdade (com a limpeza) é feita pelo computador quando você mandar editar.'}</p>
-<div class="ed-grid ed-grid-l">${fotos.map((x) => { const pb = x.pb != null ? !!x.pb : pbLote; return html`<figure class="ed-f ed-e" id="f${x.id}" data-id="${x.id}" data-exp="${x.exp || 0}" data-temp="${x.temp || 0}" data-pb="${pb ? 1 : 0}" data-pbl="${pbLote ? 1 : 0}" data-areas="${areasLimpas(x.areas).length ? JSON.stringify(areasLimpas(x.areas)) : ''}" data-dc="/mini/${x.id}?v=${revisar && x.final ? 'final' : 'depois'}" data-dp="/mini/${x.id}?v=${revisar && x.final ? 'final' : 'pb'}">
+<div class="ed-grid ed-grid-l">${fotos.map((x) => { const pb = x.pb != null ? !!x.pb : pbLote; return html`<figure class="ed-f ed-e" id="f${x.id}" data-id="${x.id}" data-cena="${x.cena || ''}" data-exp="${x.exp || 0}" data-temp="${x.temp || 0}" data-pb="${pb ? 1 : 0}" data-pbl="${pbLote ? 1 : 0}" data-pbm="${x.pb != null ? (x.pb ? 1 : 0) : ''}" data-areas="${areasLimpas(x.areas).length ? JSON.stringify(areasLimpas(x.areas)) : ''}" data-dc="/mini/${x.id}?v=${revisar && x.final ? 'final' : vCor}" data-dp="/mini/${x.id}?v=${revisar && x.final ? 'final' : vPb}">
 <div class="cmp" style="--x:50%"><img src="/mini/${x.id}" alt="${x.arquivo}, antes" loading="lazy" width="${x.w || 300}" height="${x.h || 200}">
-<div class="cmp-d"><img src="/mini/${x.id}?v=${revisar && x.final ? 'final' : pb ? 'pb' : 'depois'}" alt="${x.arquivo}, depois" loading="lazy" width="${x.w || 300}" height="${x.h || 200}"><span class="tint"></span></div>
+<div class="cmp-d"><img src="/mini/${x.id}?v=${revisar && x.final ? 'final' : pb ? vPb : vCor}" alt="${x.arquivo}, depois" loading="lazy" width="${x.w || 300}" height="${x.h || 200}"><span class="tint"></span></div>
 <span class="cmp-l" aria-hidden="true"></span><em class="cmp-a">Antes</em><em class="cmp-b">Depois</em>
 <input type="range" min="0" max="100" value="50" aria-label="Comparar antes e depois de ${x.arquivo}"></div>
-<figcaption><div class="ed-nm">${x.arquivo} · ${'★'.repeat(x.estrelas)}</div>
+<figcaption><div class="ed-nm">${x.arquivo} · ${'★'.repeat(x.estrelas)}${x.cena ? ` · Cena ${x.cena}` : ''}</div>
 <div class="aj"><span>Luz</span><button type="button" data-a="exp" data-d="-0.1" aria-label="Menos luz"${trava ? raw(' disabled') : ''}>−</button><output data-o="exp"></output><button type="button" data-a="exp" data-d="0.1" aria-label="Mais luz"${trava ? raw(' disabled') : ''}>+</button></div>
 <div class="aj"><span>Cor</span><button type="button" data-a="temp" data-d="-5" aria-label="Mais fria"${trava ? raw(' disabled') : ''}>Fria</button><output data-o="temp"></output><button type="button" data-a="temp" data-d="5" aria-label="Mais quente"${trava ? raw(' disabled') : ''}>Quente</button></div>
 <div class="aj"><span>P&amp;B</span><button type="button" data-a="pb" class="tg${pb ? ' on' : ''}" aria-pressed="${pb ? 'true' : 'false'}"${trava ? raw(' disabled') : ''}>${pb ? 'Sim' : 'Não'}</button><button type="button" data-a="zerar" class="zr"${trava ? raw(' disabled') : ''}>Desfazer</button></div>
+<div class="aj"><span>Ajuste</span><button type="button" data-a="copiar" class="cp"${trava ? raw(' disabled') : ''}>Copiar</button></div>
 <div class="aj"><span>Tirar</span><button type="button" data-a="marcar"${trava ? raw(' disabled') : ''}>✂ Marcar área</button><button type="button" data-a="desmarcar" class="zr"${trava ? raw(' disabled') : ''}>Apagar marcas</button><small class="sub mk-n" style="grid-column:1/5;font-size:12px"></small></div>
 ${x.limpezas ? html`<div class="aj"><span>Limpo</span><button type="button" data-a="limpar" class="tg${x.limpar ? ' on' : ''}" aria-pressed="${x.limpar ? 'true' : 'false'}" data-l="${x.limpar ? 1 : 0}"${trava ? raw(' disabled') : ''}>${x.limpar ? 'Sim' : 'Não'}</button><small class="sub" style="grid-column:3/5;font-size:12px">${x.limpezas}</small></div>` : ''}
 </figcaption></figure>`; })}</div>
+<div class="ed-colar" id="ed-colar" data-lote="${l.id}" data-total="${total}" role="region" aria-label="Colar ajuste" hidden><div><b id="cl-nome"></b><small class="sub" id="cl-st" role="status">Toque em Colar nas fotos ou use os botões.</small></div>
+<div class="cl-o"><label><input type="checkbox" value="luz" checked> Luz</label><label><input type="checkbox" value="cor" checked> Cor</label><label><input type="checkbox" value="pb"> P&amp;B</label></div>
+<div class="cl-b"><button type="button" class="btn o xs" data-p="cena">Colar na cena</button><button type="button" class="btn o xs" data-p="todas">Colar em todas</button><button type="button" class="btn xs" data-p="fim">Pronto</button></div></div>
 ${total > POR_PAG_ED ? html`<div class="row" style="justify-content:center;margin:18px 0">${pg > 1 ? html`<a class="btn o xs" href="/lote/${l.id}/edicao?p=${pg - 1}">← Anteriores</a>` : ''}<span class="sub">Página ${pg} de ${Math.ceil(total / POR_PAG_ED)}</span>${pg * POR_PAG_ED < total ? html`<a class="btn o xs" href="/lote/${l.id}/edicao?p=${pg + 1}">Próximas →</a>` : ''}</div>` : ''}
 ${l.status === 'edicao' ? html`<div class="card ed-acao"><h2>Estilo certo? <em>Mande o computador editar.</em></h2>
 <p class="sub" style="font-size:13px;margin:0 0 14px">O computador revela os ${total} RAW no estilo escolhido, limpa lixeira, tripé e fita zebrada e gera os JPG (${l.etapa === 'completa' ? '4500 px, nomes ' + l.iniciais + '-1…' : '4000 px, nomes ' + l.iniciais + '1…'}). Depois você revisa aqui antes de enviar.</p>
@@ -513,10 +556,38 @@ ${raw(CSS)}${raw(JS)}${raw(JS_EDICAO)}`));
 router.post('/lote/:id/estilo', (req, res, next) => {
   const l = loteOu404(req); if (!l) return next();
   if (!mudavel(l)) return back(res, `/lote/${l.id}/edicao`, '', 'O computador está gravando. Espere terminar.');
-  const e = ESTILO[req.body.estilo] ? req.body.estilo : 'cor';
+  const nomes = Object.fromEntries(estilosPara(l)), e = Object.hasOwn(nomes, req.body.estilo || '') ? req.body.estilo : 'cor';
   q.run('UPDATE lotes SET estilo=? WHERE id=?', e, l.id);
   q.run('UPDATE fotos SET pb=NULL WHERE lote_id=?', l.id); // o estilo novo vale para todas; o P&B de cada foto recomeça
-  back(res, `/lote/${l.id}/edicao`, `Estilo: ${ESTILO[e]}.`);
+  back(res, `/lote/${l.id}/edicao`, `Estilo: ${nomes[e]}.`);
+});
+
+// Preset do Lightroom enviado pelo site (o texto do .xmp vai no corpo do pedido)
+router.post('/presets', express.text({ type: 'text/plain', limit: '3mb' }), (req, res) => {
+  if (req.user.papel !== 'master') return res.status(403).json({ erro: 'Só o master adiciona presets.' });
+  let p; try { p = lerPreset(req.body, req.query.nome); } catch (e) { return res.status(400).json({ erro: e.message }); }
+  q.run('INSERT INTO presets(nome, dados, criado_por) VALUES(?,?,?) ON CONFLICT(nome) DO UPDATE SET dados=excluded.dados, versao=presets.versao+1, ativo=1', p.nome, JSON.stringify(p), req.user.nome);
+  res.json({ ok: true, estilo: 'p' + q.get('SELECT id FROM presets WHERE nome=?', p.nome).id, nome: p.nome });
+});
+// Sai da lista de estilos; os lotes que já usam continuam com ele
+router.post('/presets/:id/tirar', (req, res) => {
+  if (req.user.papel !== 'master') return res.status(403).send('Só o master pode fazer isso.');
+  q.run('UPDATE presets SET ativo=0 WHERE id=?', Number(req.params.id) || 0);
+  back(res, `/lote/${Number(req.body.lote) || 0}/edicao`, 'Preset fora da lista. Os lotes que já usam continuam com ele.');
+});
+
+// Colar o ajuste de uma foto (luz, cor e/ou P&B) em outra, na cena inteira ou em todas as da edição
+router.post('/lote/:id/colar', (req, res, next) => {
+  const l = loteOu404(req); if (!l) return next();
+  if (!mudavel(l)) return res.status(409).json({ erro: 'O computador está gravando este lote.' });
+  const o = String(req.body.o || '').split(','), sets = [], vals = [];
+  if (o.includes('luz')) { sets.push('exp=?'); vals.push(limExp(req.body.exp)); }
+  if (o.includes('cor')) { sets.push('temp=?'); vals.push(limTemp(req.body.temp)); }
+  if (o.includes('pb')) { sets.push('pb=?'); vals.push(req.body.pb === '1' ? 1 : 0); }
+  const onde = req.body.para === 'todas' ? ['', []] : req.body.para === 'cena' ? [' AND cena=?', [Number(req.body.cena) || 0]] : [' AND id=?', [Number(req.body.foto) || 0]];
+  if (!sets.length) return res.status(400).json({ erro: 'Escolha o que colar: luz, cor ou P&B.' });
+  const r = q.run(`UPDATE fotos SET ${sets.join(', ')}, editou_por=? WHERE ${naEdicao(l)}${onde[0]}`, ...vals, req.user.nome, ...onde[1]);
+  res.json({ ok: true, n: Number(r.changes) });
 });
 
 router.post('/foto/:id/edicao', (req, res, next) => {
@@ -572,8 +643,8 @@ api.get('/trabalho', (_req, res) => {
   const analisar = q.all("SELECT id, nome, iniciais, pasta, data_evento, detalhes FROM lotes WHERE status IN ('aguardando','analisando') ORDER BY id")
     .map(({ detalhes, ...l }) => { const d = detalhesDe({ detalhes }); return { ...l, cameras: d.cameras, pastas: d.pastas }; });
   const lote = (l) => ({
-    id: l.id, nome: l.nome, iniciais: l.iniciais, pasta: l.pasta, pastas: detalhesDe(l).pastas, etapa: l.etapa, incluir3: l.incluir3, estilo: l.estilo, data_evento: l.data_evento, pasta_drive: nomePasta(l),
-    fotos: (() => { const cores = coresDoLote(l.id); return q.all('SELECT id, arquivo, estrelas, ordem, exp, temp, pb, limpar, areas FROM fotos WHERE lote_id=? ORDER BY ordem', l.id).map(({ id, ...f }) => ({ ...f, cor: COR_LR[cores.get(id)] || '' })); })(),
+    id: l.id, nome: l.nome, iniciais: l.iniciais, pasta: l.pasta, pastas: detalhesDe(l).pastas, etapa: l.etapa, incluir3: l.incluir3, estilo: l.estilo, preset: presetDe(l.estilo)?.dados || null, data_evento: l.data_evento, pasta_drive: nomePasta(l),
+    fotos: (() => { const cores = coresDoLote(l.id); return q.all('SELECT id, arquivo, estrelas, ordem, exp, temp, pb, limpar, areas, rb, gb, aj, luz_auto FROM fotos WHERE lote_id=? ORDER BY ordem', l.id).map(({ id, ...f }) => ({ ...f, cor: COR_LR[cores.get(id)] || '' })); })(),
   });
   const gravar = q.all("SELECT * FROM lotes WHERE status='aprovado' ORDER BY id").map(lote);
   const entregar = q.all("SELECT * FROM lotes WHERE status='entregar' ORDER BY id").map(lote);
@@ -621,6 +692,7 @@ api.post('/lotes/:id/fotos', (req, res) => {
   const fotos = Array.isArray(req.body.fotos) ? req.body.fotos.slice(0, 40) : [];
   const dir = path.join(THUMBS, String(l.id)); fs.mkdirSync(dir, { recursive: true });
   const n5 = (v) => ([1, 3, 5].includes(Number(v)) ? Number(v) : 3), num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+  const med = (v, a, b) => (v == null || !Number.isFinite(Number(v)) ? null : Math.max(a, Math.min(b, Number(v))));
   const salvar = (b64, nome) => {
     if (typeof b64 !== 'string' || b64.length > 600_000) return null;
     const buf = Buffer.from(b64, 'base64');
@@ -630,13 +702,14 @@ api.post('/lotes/:id/fotos', (req, res) => {
   for (const f of fotos) {
     const arquivo = String(f.arquivo || '').replace(/[\\/]/g, '').slice(0, 200); if (!arquivo) continue;
     const h = sha(arquivo).slice(0, 24);
-    q.run(`INSERT INTO fotos(lote_id, arquivo, ordem, estrelas, estrelas_auto, motivo, grupo, grupo_n, nitidez, luz, tirada_em, w, h, thumb, depois, depois_pb, camera) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    q.run(`INSERT INTO fotos(lote_id, arquivo, ordem, estrelas, estrelas_auto, motivo, grupo, grupo_n, nitidez, luz, tirada_em, w, h, thumb, depois, depois_pb, camera, cena, rb, gb, aj, luz_auto) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(lote_id, arquivo) DO UPDATE SET ordem=excluded.ordem, camera=excluded.camera, estrelas=CASE WHEN fotos.mudou_por IS NULL THEN excluded.estrelas ELSE fotos.estrelas END,
       estrelas_auto=excluded.estrelas_auto, motivo=excluded.motivo, grupo=excluded.grupo, grupo_n=excluded.grupo_n, nitidez=excluded.nitidez, luz=excluded.luz,
-      tirada_em=excluded.tirada_em, w=excluded.w, h=excluded.h, thumb=COALESCE(excluded.thumb, fotos.thumb), depois=COALESCE(excluded.depois, fotos.depois), depois_pb=COALESCE(excluded.depois_pb, fotos.depois_pb)`,
+      cena=excluded.cena, rb=excluded.rb, gb=excluded.gb, aj=excluded.aj, luz_auto=excluded.luz_auto, tirada_em=excluded.tirada_em, w=excluded.w, h=excluded.h, thumb=COALESCE(excluded.thumb, fotos.thumb), depois=COALESCE(excluded.depois, fotos.depois), depois_pb=COALESCE(excluded.depois_pb, fotos.depois_pb)`,
     l.id, arquivo, Number(f.ordem) || 0, n5(f.estrelas), n5(f.estrelas), String(f.motivo || '').slice(0, 120), Number(f.grupo) || 0, Math.max(1, Number(f.grupo_n) || 1),
     num(f.nitidez), num(f.luz), String(f.tirada_em || '').slice(0, 30) || null, Number(f.w) || null, Number(f.h) || null,
-    salvar(f.miniatura, h), salvar(f.depois, h + '-d'), salvar(f.depois_pb, h + '-p'), String(f.camera || '').slice(0, 60) || null);
+    salvar(f.miniatura, h), salvar(f.depois, h + '-d'), salvar(f.depois_pb, h + '-p'), String(f.camera || '').slice(0, 60) || null,
+    med(f.cena, 1, 1e6), med(f.rb, 0.2, 5), med(f.gb, 0.2, 5), med(f.aj, 0.9, 1.1), med(f.luz_auto, -1, 1));
   }
   res.json({ ok: true, recebidas: fotos.length });
 });
@@ -702,6 +775,10 @@ button:disabled{cursor:default;opacity:.55}
 .cmp input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize;min-height:0}
 .aj{display:grid;grid-template-columns:40px 64px 1fr 64px;align-items:center;gap:6px;font-size:13px}.aj span{color:var(--mut);font-weight:600}
 .aj output{text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.ed-pre{flex-basis:100%;font-size:13px}.ed-pre summary{cursor:pointer;font-weight:600;min-height:32px}.ed-pre .sub{font-size:12px;margin:6px 0 10px}
+.aj .cp{grid-column:2/5}.aj .cp.on{grid-column:2/5}
+.ed-colar{position:sticky;bottom:12px;z-index:20;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 18px;margin-top:16px;padding:12px 16px;border:1px solid var(--gold);border-radius:16px;background:var(--card);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.ed-colar[hidden]{display:none}.ed-colar small{display:block;font-size:12px}.cl-o,.cl-b{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}.cl-o label{display:inline-flex;align-items:center;gap:6px;min-height:40px;font-size:14px;font-weight:600}.cl-o input{width:18px;height:18px;min-height:0;margin:0;accent-color:var(--gold)}
 .aj .tg{grid-column:2/3}.aj .zr{grid-column:3/5;font-size:12px;color:var(--mut)}
 </style>`;
 // Troca as estrelas sem recarregar a página (sem JS, o formulário funciona do mesmo jeito)
@@ -723,7 +800,7 @@ img.style.filter='brightness('+(1+e*0.45).toFixed(2)+')';var s=pb?f.dataset.dp:f
 ti.style.opacity=pb?0:Math.min(1,Math.abs(t)/20*0.9);ti.style.background=t>0?'#ff9a3c':'#3c8dff';
 f.querySelector('[data-o=exp]').textContent=e===0?'0':(e>0?'+':'')+e.toFixed(1);f.querySelector('[data-o=temp]').textContent=t===0?'Neutra':t>0?'+'+t:''+t;
 var b=f.querySelector('[data-a=pb]');b.classList.toggle('on',pb);b.setAttribute('aria-pressed',pb);b.textContent=pb?'Sim':'Não'}
-var timers={};function salva(f){clearTimeout(timers[f.dataset.id]);timers[f.dataset.id]=setTimeout(function(){
+var timers={};function salva(f){clearTimeout(timers[f.dataset.id]);timers[f.dataset.id]=setTimeout(function(){delete timers[f.dataset.id];
 fetch('/foto/'+f.dataset.id+'/edicao',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'exp='+f.dataset.exp+'&temp='+f.dataset.temp+'&pb='+(f.dataset.pbm||'')+'&limpar='+(f.dataset.lim||((f.querySelector('[data-a=limpar]')||{dataset:{l:'1'}}).dataset.l))}).catch(function(){})},400)}
 var st=document.createElement('style');st.textContent='.mk{position:absolute;inset:0;z-index:5;cursor:crosshair;touch-action:none;display:none}.marca .mk{display:block}.mk i{position:absolute;border:2px solid #ff3b3b;background:rgba(255,59,59,.22)}';document.head.appendChild(st);
 function areasDe(f){try{return JSON.parse(f.dataset.areas||'[]')}catch(e){return[]}}
@@ -736,6 +813,25 @@ m.addEventListener('pointermove',function(e){if(!ini)return;var r=m.getBoundingC
 box.style.left=Math.min(ini[0],x)*100+'%';box.style.top=Math.min(ini[1],y)*100+'%';box.style.width=Math.abs(x-ini[0])*100+'%';box.style.height=Math.abs(y-ini[1])*100+'%'});
 m.addEventListener('pointerup',function(e){if(!ini)return;var r=m.getBoundingClientRect(),x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height)),b=[Math.min(ini[0],x),Math.min(ini[1],y),Math.max(ini[0],x),Math.max(ini[1],y)];ini=null;
 if(b[2]-b[0]>0.01&&b[3]-b[1]>0.01){var a=areasDe(f);a.push(b.map(function(v){return Math.round(v*1000)/1000}));f.dataset.areas=JSON.stringify(a);salvaAreas(f)}pinta(f)});pinta(f)}
+// Copiar e colar: depois de copiar, o botão das outras fotos vira "Colar"
+var cb=document.getElementById('ed-colar'),fonte=null;
+function avisa(t){document.getElementById('cl-st').textContent=t}
+function botoes(){document.querySelectorAll('.ed-e').forEach(function(x){var b=x.querySelector('[data-a=copiar]');b.textContent=!fonte?'Copiar':x===fonte.f?'Copiado':'Colar';b.classList.toggle('on',!!fonte&&x===fonte.f)})}
+function copia(f){fonte={f:f,exp:f.dataset.exp,temp:f.dataset.temp,pb:f.dataset.pb,cena:f.dataset.cena};cb.hidden=false;document.getElementById('cl-nome').textContent='Ajuste de '+f.querySelector('.ed-nm').textContent.split(' · ')[0];
+cb.querySelector('[data-p=cena]').hidden=!fonte.cena;avisa('Toque em Colar nas fotos ou use os botões.');botoes()}
+function cola(para,f){var o=[].map.call(cb.querySelectorAll('.cl-o input:checked'),function(i){return i.value});if(!o.length){avisa('Marque o que colar: luz, cor ou P&B.');return}
+var alvo=[].filter.call(document.querySelectorAll('.ed-e'),function(x){return para==='todas'||(para==='cena'?x.dataset.cena===fonte.cena:x===f)});
+var pend=alvo.filter(function(x){var t=timers[x.dataset.id];clearTimeout(t);return !!t});avisa('Colando…');
+fetch('/lote/'+cb.dataset.lote+'/colar',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({para:para,foto:f?f.dataset.id:'',cena:fonte.cena,o:o.join(','),exp:fonte.exp,temp:fonte.temp,pb:fonte.pb})}).then(function(r){return r.json()}).then(function(j){if(!j.ok)throw new Error(j.erro);
+alvo.forEach(function(x){if(o.indexOf('luz')>=0)x.dataset.exp=fonte.exp;if(o.indexOf('cor')>=0)x.dataset.temp=fonte.temp;if(o.indexOf('pb')>=0){x.dataset.pb=fonte.pb;x.dataset.pbm=fonte.pb}mostra(x)});pend.forEach(salva);
+avisa('Colado em '+j.n+(j.n===1?' foto.':' fotos.'))}).catch(function(e){pend.forEach(salva);avisa('Não colou: '+(e.message||'sem conexão')+'.')})}
+var certeza=0;cb.querySelectorAll('[data-p]').forEach(function(b){b.addEventListener('click',function(){var p=b.dataset.p;
+if(p==='fim'){fonte=null;cb.hidden=true;botoes();return}
+if(p==='todas'&&Date.now()-certeza>4000){certeza=Date.now();avisa('Isso troca o ajuste das '+cb.dataset.total+' fotos. Toque de novo para confirmar.');return}
+certeza=0;cola(p)})});
+var pe=document.getElementById('pre-env');if(pe)pe.addEventListener('click',function(){var a=document.getElementById('pre-arq').files[0],st=document.getElementById('pre-st');if(!a){st.textContent='Escolha o arquivo .xmp primeiro.';return}
+st.textContent='Enviando…';a.text().then(function(t){return fetch('/presets?nome='+encodeURIComponent(a.name),{method:'POST',headers:{'content-type':'text/plain'},body:t})}).then(function(r){return r.json()}).then(function(j){if(!j.ok)throw new Error(j.erro);
+location.href='/lote/'+pe.dataset.lote+'/edicao?ok='+encodeURIComponent('Preset “'+j.nome+'” adicionado. Escolha-o em Estilo do lote.')}).catch(function(e){st.textContent='Não consegui adicionar: '+(e.message||'sem conexão')})});
 document.querySelectorAll('.ed-e').forEach(function(f){mostra(f);marcador(f);var c=f.querySelector('.cmp');
 c.querySelector('input').addEventListener('input',function(e){c.style.setProperty('--x',e.target.value+'%')});
 f.querySelectorAll('.aj button').forEach(function(b){b.addEventListener('click',function(){var a=b.dataset.a;
@@ -745,5 +841,6 @@ if(a==='pb'){f.dataset.pb=f.dataset.pb==='1'?'0':'1';f.dataset.pbm=f.dataset.pb}
 if(a==='zerar'){f.dataset.exp=0;f.dataset.temp=0;f.dataset.pbm='';f.dataset.pb=f.dataset.pbl}
 if(a==='marcar'){f.classList.toggle('marca');b.textContent=f.classList.contains('marca')?'✔ Pronto':'✂ Marcar área';return}
 if(a==='desmarcar'){f.dataset.areas='';salvaAreas(f);pinta(f);return}
+if(a==='copiar'){if(!fonte)copia(f);else if(fonte.f!==f)cola('foto',f);return}
 if(a==='limpar'){var v=b.dataset.l==='1'?'0':'1';b.dataset.l=v;f.dataset.lim=v;b.classList.toggle('on',v==='1');b.setAttribute('aria-pressed',v==='1');b.textContent=v==='1'?'Sim':'Não'}
 mostra(f);salva(f)})})})})();</script>`;

@@ -1,5 +1,5 @@
 // Teste do Editor inteiro numa pasta, sem precisar do site:
-//   node testar-pasta.js "D:\pasta\das\fotos" --iniciais "L&P" [--etapa previa|completa] [--estilo cor|pb] [--rawtherapee "C:\...\rawtherapee-cli.exe"]
+//   node testar-pasta.js "D:\pasta\das\fotos" --iniciais "L&P" [--etapa previa|completa] [--estilo cor|pb] [--preset "C:\...\preset.xmp"] [--rawtherapee "C:\...\rawtherapee-cli.exe"]
 // 1. Seleção: dá 5, 3 ou 1 estrela (as fotos não são alteradas).
 // 2. Edição: revela as 5 estrelas no estilo Monte Filmes com o RawTherapee e grava os JPG em <pasta>\Entrega\Prévia (N&F1.jpg…).
 // 3. Relatório: <pasta>\Entrega\relatorio.html com as estrelas e o antes e depois de cada foto.
@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { listarFotos, medir, darEstrelas } from './analise.js';
+import { separarCenas } from './cenas.js';
+import { lerPreset } from './preset.js';
 import { acharRawTherapee, revelarLista, pastaSaida, LADO } from './revelar.js';
 
 const args = process.argv.slice(2);
@@ -15,6 +17,7 @@ const opc = (nome, padrao) => { const i = args.indexOf('--' + nome); return i >=
 const pasta = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--')));
 if (!pasta) { console.log('Use: node testar-pasta.js "<pasta das fotos>" --iniciais "N&F"'); process.exit(1); }
 const iniciais = opc('iniciais', 'MF'), etapa = opc('etapa', 'previa'), pb = opc('estilo', 'cor') === 'pb';
+const preset = opc('preset') ? lerPreset(await fs.readFile(opc('preset'), 'utf8'), path.basename(opc('preset'))) : null;
 const cli = acharRawTherapee(opc('rawtherapee', process.env.RAWTHERAPEE));
 if (!cli) { console.log('⚠ Não achei o RawTherapee. Instale em https://rawtherapee.com/downloads ou use --rawtherapee "<caminho do rawtherapee-cli.exe>".'); process.exit(1); }
 const n = Math.max(1, os.cpus().length - 1);
@@ -29,6 +32,7 @@ await Promise.all(Array.from({ length: n }, async () => {
   while (i < fotos.length) { const f = fotos[i++]; try { Object.assign(f, await medir(f.caminho)); } catch (e) { f.erro = e.message; } if (++feitas % 10 === 0) console.log(`   ${feitas}/${fotos.length} (${seg()})`); }
 }));
 darEstrelas(fotos);
+console.log(`   ${separarCenas(fotos)} cena(s) de luz`);
 const conta = (e) => fotos.filter((f) => f.estrelas === e).length;
 console.log(`   ${conta(5)} com 5 estrelas, ${conta(3)} com 3, ${conta(1)} com 1 (${seg()})`);
 
@@ -36,7 +40,7 @@ const escolhidas = fotos.filter((f) => f.estrelas === 5).sort((a, b) => a.ordem 
 const saida = pastaSaida(pasta, etapa);
 console.log(`2/3 Edição: revelando ${escolhidas.length} fotos em ${saida} (${LADO[etapa === 'completa' ? 'completa' : 'previa']} px)`);
 const tRev = Date.now();
-const { feitos, erros } = await revelarLista(cli, escolhidas.map((f) => ({ arquivo: f.caminho, nome: f.nome, pb })), {
+const { feitos, erros } = await revelarLista(cli, escolhidas.map((f) => ({ arquivo: f.caminho, nome: f.nome, pb, preset, luzAuto: f.luz_auto, cena: f.branco })), {
   iniciais, etapa, saida, simultaneas: Math.max(1, Math.min(3, Math.floor(os.cpus().length / 4))), aoAvancar: (k, t) => console.log(`   ${k}/${t} (${seg()})`),
 });
 const porFoto = ((Date.now() - tRev) / 1000 / Math.max(1, escolhidas.length)).toFixed(1);

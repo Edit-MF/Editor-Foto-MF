@@ -116,5 +116,47 @@ ok(atraso(T(15, 40, 0), '15:42:10') === 130000 && atraso(T(0, 5), '23:55') === -
   ok(/xmp:Label="Green"/.test(n) && /xmp:Label="Purple"/.test(u) && !/Red/.test(u), 'A cor vai para o .xmp (etiqueta do Lightroom)');
 }
 
+// Preset do Lightroom (um de mentira, só para o teste)
+{
+  const { lerPreset, limparPreset, visualDo, tabela, aplicarTabela, luzDoPreset, TETO_LUZ } = await import('./preset.js');
+  const { separarCenas, luzAutomatica } = await import('./cenas.js');
+  const { gravarHald, perfilPreset } = await import('./revelar.js');
+  const xmp = (attrs, dentro = '') => `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:UUID="ABC" crs:CropTop="0.2" ${attrs}><crs:Name><rdf:Alt><rdf:li xml:lang="x-default">Teste &amp; cia</rdf:li></rdf:Alt></crs:Name>${dentro}</rdf:Description></rdf:RDF></x:xmpmeta>`;
+  const seq = (t, l) => `<crs:${t}><rdf:Seq>${l.map((x) => `<rdf:li>${x}</rdf:li>`).join('')}</rdf:Seq></crs:${t}>`;
+  const p = lerPreset(xmp('crs:Exposure2012="+0.20" crs:SaturationAdjustmentGreen="-60" crs:SplitToningShadowHue="50" crs:SplitToningShadowSaturation="30"',
+    seq('ToneCurvePV2012', ['0, 20', '128, 128', '255, 250']) + seq('ToneCurvePV2012Red', ['0, 0', '255, 255']) + '<crs:Look><rdf:Description crs:Name="Adobe Color" crs:Exposure2012="+3.00" crs:UUID="B952C231111CD8E0ECCF14B86BAA7077"/></crs:Look>'));
+  ok(p.crs.Exposure2012 === '+0.20' && p.curva.length === 3 && !p.crs.UUID && !p.crs.CropTop && p.look.nome === 'Adobe Color', 'Lê o preset .xmp: valores, curvas e perfil, sem o corte nem os valores do perfil');
+  let erro = 0; for (const t of ['oi', '<rdf:Description/>', xmp('')]) try { lerPreset(t); } catch { erro++; }
+  ok(erro === 3, 'Recusa arquivo que não é preset');
+  ok(!JSON.stringify(limparPreset({ nome: '<b>', crs: { Exposure2012: '1"/><x', 'a b': '1', Contrast2012: '+5' } })).match(/[<>]/), 'Preset vindo de fora não injeta nada no .xmp');
+  const neutro = visualDo({ crs: {} });
+  ok([[0, 0, 0], [0.5, 0.5, 0.5], [0.8, 0.6, 0.5], [0.2, 0.5, 0.3], [1, 1, 1]].every((c) => neutro(...c).every((v, i) => Math.abs(v - c[i]) < 0.003)), 'Preset vazio não muda nenhuma cor');
+  const f = visualDo(p), verde = f(0.3, 0.6, 0.25);
+  ok(Math.abs(f(0, 0, 0)[1] - 20 / 255) < 0.02 && Math.max(...verde) - Math.min(...verde) < 0.25 && f(0.2, 0.2, 0.2)[0] > f(0.2, 0.2, 0.2)[2], 'Aplica curva, saturação por cor e tonalização das sombras');
+  const c = f(0.5, 0.5, 0.5), cinza = visualDo(p, { pb: true })(0.8, 0.5, 0.4);
+  ok(Math.abs(c[0] - c[1]) < 0.03 && cinza.every((v) => Math.abs(v - cinza[0]) < 0.05), 'Cinza continua cinza, e o P&B sai sem cor');
+  const px = Buffer.from([200, 150, 120, 30, 60, 90]), ap = aplicarTabela(px, tabela(p, 33), 33);
+  ok([...ap].every((v, i) => Math.abs(v - f(...[...px.subarray(i - (i % 3), i - (i % 3) + 3)].map((x) => x / 255))[i % 3] * 255) < 3), 'A prévia pela tabela bate com a conta exata');
+  const dh = fs.mkdtempSync(path.join(os.tmpdir(), 'mf-hald-')), hald = await gravarHald({ crs: {} }, path.join(dh, 'h_sRGB.png'));
+  const m = await sharp(hald).metadata(), hp = await sharp(hald).raw().toBuffer();
+  ok(m.width === 512 && m.height === 512 && m.depth === 'ushort' && hp[63 * 3] === 255 && hp[63 * 3 + 1] === 0, 'Tabela Hald de 16 bits para o RawTherapee');
+  ok(/ClutFilename=.*h_sRGB\.png/.test(perfilPreset({ preset: p, hald })) && /Compensation=0\.75/.test(perfilPreset({ preset: p, hald, luzAuto: 0.9 })), 'Perfil do preset usa a tabela, e a luz automática respeita o teto');
+  ok(luzDoPreset(p, 0.9, 0.5) === TETO_LUZ + 0.5 && luzAutomatica({ luz: 90, alta: 250 }) === 0 && luzAutomatica({ luz: 90, alta: 180 }) > 0.2, 'Não clareia foto que já tem branco no limite; a equipe pode passar do teto');
+  // cenas: quarto quente (uma foto estranha no meio), depois varanda fria, e outra câmera ao mesmo tempo
+  const T0 = Date.UTC(2026, 11, 19, 18), ft = [];
+  for (let i = 0; i < 10; i++) ft.push({ camera: 'Dan', quando: T0 + i * 2000, rb: i === 4 ? 1.8 : 1.3 + (i % 3) * 0.01, gb: 1.1, luz: 100 + (i % 2) * 6, alta: 190 });
+  for (let i = 0; i < 6; i++) ft.push({ camera: 'Dan', quando: T0 + 60000 + i * 2000, rb: 0.95, gb: 1, luz: 150, alta: 220 });
+  for (let i = 0; i < 4; i++) ft.push({ camera: 'Ju', quando: T0 + i * 2000, rb: 1.2, gb: 1.05, luz: 100, alta: 190 });
+  ft.push({ camera: 'Dan', erro: 'x' });
+  const n = separarCenas(ft), dan = ft.slice(0, 10);
+  ok(n === 3 && new Set(dan.map((x) => x.cena)).size === 1 && ft[10].cena !== ft[0].cena && ft[16].cena !== ft[0].cena && !ft.at(-1).cena, 'Separa as cenas por câmera, hora e cor da luz; uma foto estranha não quebra a cena');
+  ok(dan.every((x) => x.branco.rb === dan[0].branco.rb && Math.abs(x.branco.aj - 1) < 0.0301) && dan.every((x, i) => !i || Math.abs(x.luz_auto - dan[i - 1].luz_auto) <= 0.15), 'Fotos vizinhas: mesmo branco e no máximo 0,15 de diferença na luz');
+  // .xmp
+  const r = path.join(dh, 'A.ARW'); fs.writeFileSync(r, 'x'); await gravar(r, 5, true, { preset: p, luzAuto: 0.2, exp: 0.1 });
+  const s = fs.readFileSync(sidecarDe(r), 'utf8');
+  ok(/crs:Exposure2012="\+0\.50"/.test(s) && /crs:SaturationAdjustmentGreen="-60"/.test(s) && /<rdf:li>0, 20<\/rdf:li>/.test(s) && /ToneCurvePV2012Red/.test(s) && !/crs:Vibrance/.test(s) && /crs:Name="Adobe Color"/.test(s), 'O .xmp leva os valores do preset, e não os do estilo Monte Filmes');
+  fs.rmSync(dh, { recursive: true, force: true });
+}
+
 console.log(falhas ? `\n${falhas} teste(s) falharam` : '\nTodos os testes do programa passaram ✔');
 process.exit(falhas ? 1 : 0);

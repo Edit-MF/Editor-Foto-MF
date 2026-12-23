@@ -131,6 +131,40 @@ ok(q.get('SELECT areas FROM fotos WHERE id=?', fs4[0].id).areas === '[[0.955,0.7
 }
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'pb' });
 ok(q.get('SELECT estilo FROM lotes WHERE id=?', lote.id).estilo === 'pb' && q.get('SELECT pb FROM fotos WHERE id=?', fs4[1].id).pb === null, 'Estilo do lote em Preto e branco vale para todas');
+// Preset do Lightroom enviado pelo site
+{
+  const { default: sharp } = await import('sharp');
+  const foto = (await sharp({ create: { width: 60, height: 40, channels: 3, background: { r: 90, g: 150, b: 70 } } }).jpeg().toBuffer()).toString('base64');
+  await api(`/lotes/${lote.id}/fotos`, { fotos: [{ arquivo: 'IMG_1.CR3', ordem: 1, estrelas: 5, miniatura: foto, cena: 1, rb: 1.2, gb: 1.1, aj: 1.01, luz_auto: 0.2 }, { arquivo: 'IMG_2.CR3', ordem: 2, estrelas: 5, miniatura: foto, cena: 2, rb: 0.95, gb: 1, aj: 9, luz_auto: 7 }] });
+  const lim = q.get('SELECT aj, luz_auto FROM fotos WHERE id=?', fs4[1].id);
+  ok(q.get('SELECT cena FROM fotos WHERE id=?', fs4[0].id).cena === 1 && lim.aj === 1.1 && lim.luz_auto === 1, 'Guarda a cena, o branco e a luz automática de cada foto (com limites)');
+  const xmp = (sat) => `<x:xmpmeta><rdf:RDF><rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="+0.10" crs:Saturation="${sat}"><crs:Name><rdf:Alt><rdf:li xml:lang="x-default">Preset de teste</rdf:li></rdf:Alt></crs:Name></rdf:Description></rdf:RDF></x:xmpmeta>`;
+  const envia = async (c, corpo, origem = base) => { const x = await fetch(base + '/presets?nome=a.xmp', { method: 'POST', headers: { cookie: c.cookie, origin: origem, 'content-type': 'text/plain' }, body: corpo, redirect: 'manual' }); let j = {}; try { j = await x.json(); } catch {} return { status: x.status, ...j }; };
+  await ana.post('/entrar', { email: 'ana@teste.local', senha: 'provisoria-123' }); await ana.post('/senha', { nova: 'Ana-Senha-790', conf: 'Ana-Senha-790' });
+  ok((await envia(ana, xmp('-20'))).status === 403 && (await envia(lucas, xmp('-20'), 'https://outro.com')).status === 403 && (await envia(lucas, 'nada')).status === 400, 'Só o master envia preset, só deste site, e só arquivo de preset');
+  const e = await envia(lucas, xmp('-80'));
+  await lucas.post(`/lote/${lote.id}/estilo`, { estilo: e.estilo });
+  ok(e.ok && q.get('SELECT estilo FROM lotes WHERE id=?', lote.id).estilo === e.estilo && (await lucas.get(`/lote/${lote.id}/edicao`)).text.includes('Preset de teste'), 'O preset vira um estilo do lote');
+  const cor = async () => { const x = await fetch(`${base}/mini/${fs4[0].id}?v=${e.estilo}`, { headers: { cookie: lucas.cookie } }); const { data } = await sharp(Buffer.from(await x.arrayBuffer())).raw().toBuffer({ resolveWithObject: true }); return Math.max(...data.subarray(0, 3)) - Math.min(...data.subarray(0, 3)); };
+  const fraca = await cor(); const e2 = await envia(lucas, xmp('0')); const forte = await cor();
+  ok(fraca < 40 && forte > 60 && e2.estilo === e.estilo, 'A prévia mostra as cores do preset, e enviar de novo atualiza o mesmo estilo');
+  await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'p999' });
+  ok(q.get('SELECT estilo FROM lotes WHERE id=?', lote.id).estilo === 'cor', 'Preset que não existe é ignorado');
+  await lucas.post(`/lote/${lote.id}/estilo`, { estilo: e.estilo });
+  await lucas.post(`/lote/${lote.id}/enviar`, {});
+  const tp = (await api('/trabalho')).gravar.find((l) => l.id === lote.id);
+  ok(tp.preset?.crs.Saturation === '0' && tp.fotos[0].rb === 1.2 && tp.fotos[0].luz_auto === 0.2, 'O computador recebe o preset, o branco e a luz da cena');
+  ok((await lucas.post(`/lote/${lote.id}/colar`, { para: 'todas', o: 'luz', exp: '1' })).status === 409, 'Não cola ajuste com o computador gravando');
+  q.run("UPDATE lotes SET status='edicao' WHERE id=?", lote.id);
+  const antes = q.get('SELECT exp, temp, pb FROM fotos WHERE id=?', fs4[1].id);
+  await lucas.post(`/lote/${lote.id}/colar`, { para: 'cena', cena: '2', o: 'cor', exp: '1', temp: '15', pb: '1' });
+  const d1 = q.get('SELECT temp FROM fotos WHERE id=?', fs4[0].id), d2 = q.get('SELECT exp, temp, pb FROM fotos WHERE id=?', fs4[1].id);
+  ok(d1.temp === 10 && d2.temp === 15 && d2.exp === antes.exp && d2.pb === antes.pb, 'Colar na cena muda só aquela cena e só o que foi marcado');
+  const tudo = JSON.parse((await lucas.post(`/lote/${lote.id}/colar`, { para: 'todas', o: 'luz', exp: '0.4' })).text);
+  ok(tudo.n === 2 && q.get('SELECT exp FROM fotos WHERE id=?', fs4[3].id).exp === 0, 'Colar em todas só alcança as fotos da edição');
+  await lucas.post(`/presets/${e.estilo.slice(1)}/tirar`, { lote: lote.id });
+  ok((await lucas.get(`/lote/${lote.id}/edicao`)).text.includes('Preset de teste') && q.get('SELECT ativo FROM presets').ativo === 0, 'Preset tirado da lista continua nos lotes que já usam');
+}
 await lucas.post(`/lote/${lote.id}/estilo`, { estilo: 'cor' });
 await lucas.post(`/lote/${lote.id}/selecionar`, { etapa: 'completa', incluir3: '1' });
 ed = (await lucas.get(`/lote/${lote.id}/edicao`)).text;

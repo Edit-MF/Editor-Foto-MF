@@ -23,4 +23,8 @@ Veja `programa-pc/LEIA-ME.txt`. No Windows, é só dar dois cliques em `iniciar-
 - Programa: `cd programa-pc && npm install && npm run teste`
 
 ## Presets
+**Usar um preset do Lightroom como estilo.** Na Edição, o master abre **Adicionar um preset do Lightroom** e escolhe o `.xmp`. Ele vira um estilo do lote. As cores ficam fixas, como no preset, e o programa acerta só o branco e a luz, iguais para as fotos da mesma cena (`programa-pc/cenas.js`), sem clarear demais. A prévia e o JPG final usam a mesma tabela de cor (`programa-pc/preset.js`). É uma aproximação do Lightroom: textura e claridade só vão no `.xmp`. Os presets ficam no banco, e não neste repositório.
+
+Para testar numa pasta: `node programa-pc/testar-pasta.js "<pasta>" --preset "<arquivo.xmp>"`.
+
 A pasta `presets/` tem os presets de teste do Lightroom (Base e Preto e branco), tirados das entregas.

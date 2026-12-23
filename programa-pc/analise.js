@@ -67,6 +67,13 @@ async function previaQueAbre(buf) {
 }
 
 const GIRO = { 3: 180, 6: 90, 8: 270 };
+// Cor da luz: rb = vermelho/azul e gb = verde/azul dos meios-tons (1,0 neutro; acima de 1,1 é luz quente de abajur/tungstênio)
+export async function corDaLuz(img) {
+  const { data } = await img.resize(200, 200, { fit: 'inside' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < data.length; i += 3) { const y = (data[i] + data[i + 1] + data[i + 2]) / 3; if (y > 40 && y < 225) { r += data[i]; g += data[i + 1]; b += data[i + 2]; } }
+  return b ? { rb: r / b, gb: g / b } : null;
+}
 // Mede uma foto: nitidez (variação do contorno), luz (média e áreas estouradas/escuras), assinatura para repetidas e miniatura
 export async function medir(arquivo) {
   const buf = await fs.readFile(arquivo);
@@ -106,6 +113,10 @@ export async function medir(arquivo) {
   let soma = 0, alto = 0, baixo = 0;
   for (let i = 0; i < g.length; i++) { soma += g[i]; if (g[i] >= 250) alto++; else if (g[i] <= 6) baixo++; }
   const luz = soma / g.length, estourado = alto / g.length, escuro = baixo / g.length;
+  // tom que 95% da foto não passa: mostra se já há vestido, parede ou céu quase brancos
+  const hist = new Uint32Array(256); for (let i = 0; i < g.length; i++) hist[g[i]]++;
+  let alta = 0; for (let n = 0; alta < 255 && (n += hist[alta]) < g.length * 0.95;) alta++;
+  const tomLuz = await corDaLuz(base());
   // assinatura (dHash 16x16) para achar repetidas
   const { data: d } = await base().resize(17, 16, { fit: 'fill' }).greyscale().raw().toBuffer({ resolveWithObject: true });
   const bits = [];
@@ -114,7 +125,7 @@ export async function medir(arquivo) {
   const mini = await p480.clone().jpeg({ quality: 72, mozjpeg: true }).toBuffer({ resolveWithObject: true });
   const [cor, pb] = await Promise.all([depois(p480), depois(p480, { pb: true })]);
   const dt = ex.DateTimeOriginal instanceof Date ? ex.DateTimeOriginal.getTime() + (Number(`0.${ex.SubSecTimeOriginal || 0}`) * 1000 || 0) : null;
-  return { nitidez, rostos: rosto?.rostos ?? null, olhosFechados: !!rosto?.olhosFechados, luz, estourado, escuro, hash: bits, quando: dt, w: mini.info.width, h: mini.info.height, miniatura: mini.data.toString('base64'), depois: cor.toString('base64'), depois_pb: pb.toString('base64') };
+  return { nitidez, rostos: rosto?.rostos ?? null, olhosFechados: !!rosto?.olhosFechados, luz, alta, rb: tomLuz?.rb ?? null, gb: tomLuz?.gb ?? null, estourado, escuro, hash: bits, quando: dt, w: mini.info.width, h: mini.info.height, miniatura: mini.data.toString('base64'), depois: cor.toString('base64'), depois_pb: pb.toString('base64') };
 }
 
 const dist = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += a[i] !== b[i]; return n; };

@@ -2,5 +2,6 @@ node_modules
 dados
 .env
 .git
-programa-pc
+programa-pc/*
+!programa-pc/preset.js
 presets
