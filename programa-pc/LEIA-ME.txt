@@ -32,6 +32,11 @@ Revelar os JPG sozinho (sem Lightroom)
   node testar-pasta.js "D:\pasta\das\fotos" --iniciais "N&F"
   Ele gera os JPG e um relatorio.html com as estrelas e o antes e depois.
 
+Preset do Lightroom
+- No site, em Edição, dá para adicionar um preset .xmp e usar como estilo do
+  lote. O programa recebe o preset sozinho, não precisa copiar nada para cá.
+- Para testar numa pasta: node testar-pasta.js "D:\pasta" --preset "D:\x.xmp"
+
 Segurança
 - O programa só lê as fotos e cria arquivos .xmp. Se já existia um .xmp,
   ele guarda uma cópia com o final ".antes-da-selecao".

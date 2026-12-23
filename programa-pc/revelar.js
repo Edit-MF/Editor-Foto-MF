@@ -7,7 +7,9 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
 sharp.cache(false); // no Windows o cache do sharp segura o arquivo aberto e impede de trocá-lo
-import { previas } from './analise.js';
+import { previas, corDaLuz } from './analise.js';
+import { ganhos, ganhosPreset, ganhoNoTom, ESTILO, tabela, luzDoPreset } from './preset.js';
+export { ganhos, ESTILO };
 import { anguloParaEndireitar } from './nivelar.js';
 
 // Tamanho do lado maior em cada etapa (medido na entrega do casamento N&F)
@@ -42,16 +44,12 @@ const curva = (pts) => '1;' + pts.map(([x, y]) => `${(x / 255).toFixed(4)};${(y 
 // A mesma curva do preset do Lightroom: pretos levantados (piso 14), altas suaves
 const CURVA_MF = [[0, 14], [60, 58], [128, 132], [196, 200], [255, 250]];
 
-// Mede a cor da cena na prévia da câmera: rb = vermelho/azul dos meios-tons (1,0 neutro; acima de 1,1 é luz quente de abajur/tungstênio)
+// Mede a cor da cena na prévia da câmera
 export async function medirCena(arquivo) {
   try {
     const buf = await fsp.readFile(arquivo);
     const p = /\.jpe?g$/i.test(arquivo) ? buf : previas(buf)[0];
-    if (!p) return null;
-    const { data } = await sharp(p).resize(200, 200, { fit: 'inside' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    let r = 0, g = 0, b = 0;
-    for (let i = 0; i < data.length; i += 3) { const y = (data[i] + data[i + 1] + data[i + 2]) / 3; if (y > 40 && y < 225) { r += data[i]; g += data[i + 1]; b += data[i + 2]; } }
-    return b ? { rb: r / b, gb: g / b } : null;
+    return p ? await corDaLuz(sharp(p)) : null;
   } catch { return null; }
 }
 
@@ -67,20 +65,6 @@ export async function medirInclinacao(arquivo) {
   } catch { return 0; }
 }
 
-// Ganhos de cor por canal: luz quente (interna) é puxada para perto do neutro, mantendo um pouco do clima; luz de dia ganha só um leve calor
-// interna: quanto tirar do amarelo na luz quente (0 = deixa como a câmera, 1 = quase neutro)
-// Regra do estilo Monte Filmes. interna: null = automático pela cor da luz. Externa: saturação -12 (opção B, "mais suave", escolhida pelo Lucas)
-export const ESTILO = { interna: null, alvoInterna: 1.09, saturacao: -6 };
-export function ganhos(cena, temp = 0, interna = ESTILO.interna) {
-  const ajuste = 1 + (Number(temp) || 0) / 100; // ajuste da equipe: +10 = 10% mais quente
-  const rb = cena?.rb || 1;
-  const INTERNA = 1.10;
-  // escolha do Lucas (teste Luiza e Pedro): luz bem amarela (rb 1,39) = opção B (0,35); luz quente moderada (rb 1,17) = opção C (0,6)
-  const forca = interna ?? Math.max(0.35, Math.min(0.6, 0.6 - ((rb - 1.17) / (1.39 - 1.17)) * 0.25));
-  let c = rb > INTERNA ? Math.pow(ESTILO.alvoInterna / rb, forca) : 1.06; // c < 1 esfria, c > 1 aquece
-  c *= ajuste;
-  return { r: Math.sqrt(c), b: 1 / Math.sqrt(c), interna: rb > INTERNA };
-}
 // Curva que multiplica um canal por g (sem estourar)
 const ganho = (g) => (Math.abs(g - 1) < 0.003 ? '0;' : g < 1 ? `1;0;0;0.5;${(0.5 * g).toFixed(4)};1;${g.toFixed(4)};`
   : `1;0;0;0.25;${(0.25 * g).toFixed(4)};0.5;${Math.min(0.96, 0.5 * g).toFixed(4)};1;1;`);
@@ -105,7 +89,7 @@ export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena
     `rCurve=${pb ? '0;' : ganho(gn.r)}`, 'gCurve=0;', `bCurve=${pb ? '0;' : ganho(gn.b)}`, '',
     // verdes contidos (canal verde da saturação por cor do HSV)
     '[HSV Equalizer]', 'Enabled=true', 'HCurve=0;', `SCurve=${pb ? '0;' : gn.interna ? SAT_INTERNA : SAT_EXTERNA}`, 'VCurve=0;', '',
-    ...(Math.abs(giro) >= 0.3 ? ['[Rotation]', `Degree=${Number(giro).toFixed(1)}`, '', '[Common Properties for Transformations]', 'AutoFill=true', ''] : []),
+    ...giroPp3(giro),
     '[Sharpening]', 'Enabled=true', 'Method=usm', 'Radius=0.5', 'Amount=90', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', '',
     '[PCVignette]', 'Enabled=true', 'Strength=-0.40', 'Feather=70', 'Roundness=50', '',
     '[Resize]', 'Enabled=true', 'Scale=1', 'AppliesTo=Cropped area', 'Method=Lanczos', 'DataSpecified=4', `Width=${lado}`, `Height=${lado}`, `LongEdge=${lado}`, `ShortEdge=${lado}`, 'AllowUpscaling=false', '',
@@ -120,6 +104,36 @@ export function perfil({ exp = 0, temp = 0, pb = false, lado = LADO.previa, cena
   );
   return linhas.join('\n') + '\n';
 }
+
+// Tabela de cor do preset como imagem Hald (512×512, 64 tons por canal, 16 bits), que o RawTherapee aplica na revelação
+export async function gravarHald(preset, destino, { pb = false } = {}) {
+  const t = tabela(preset, 64, { pb }), px = Uint16Array.from(t, (v) => Math.round(v * 65535));
+  await sharp(px, { raw: { width: 512, height: 512, channels: 3 } }).toColourspace('rgb16').png().toFile(destino);
+  return destino;
+}
+// Perfil .pp3 de um preset do Lightroom. A revelação parte da cor da câmera (a mesma da miniatura do site), acerta branco e luz
+// e aplica a tabela de cor do preset por cima.
+export function perfilPreset({ preset, hald, exp = 0, temp = 0, luzAuto = 0, lado = LADO.previa, cena = null, giro = 0 } = {}) {
+  const n = (k) => parseFloat(preset.crs[k]) || 0;
+  const gn = ganhosPreset(cena, Math.max(-30, Math.min(30, Number(temp) || 0)));
+  const canal = (g) => '1;' + Array.from({ length: 11 }, (_, i) => `${(i / 10).toFixed(2)};${ganhoNoTom(i / 10, g, gn.r > gn.b).toFixed(4)};`).join('');
+  const luz = luzDoPreset(preset, luzAuto, Math.max(-2, Math.min(2, Number(exp) || 0)));
+  return [
+    '[Version]', 'AppVersion=5.10', 'Version=349', '',
+    '[Exposure]', 'Auto=false', `Compensation=${luz.toFixed(2)}`, 'Brightness=0', 'Contrast=0', 'Saturation=0', 'Black=0',
+    'HighlightCompr=58', 'HighlightComprThreshold=0', 'ShadowCompr=0', 'HistogramMatching=true', 'CurveFromHistogramMatching=false', 'Curve2=0;', '',
+    '[HLRecovery]', 'Enabled=true', 'Method=Coloropp', '',
+    '[RGB Curves]', 'Enabled=true', 'LumaMode=false', `rCurve=${canal(gn.r)}`, 'gCurve=0;', `bCurve=${canal(gn.b)}`, '',
+    '[Film Simulation]', 'Enabled=true', `ClutFilename=${hald.replace(/\\/g, '/')}`, 'Strength=100', '',
+    '[LensProfile]', `LcMode=${n('LensProfileEnable') ? 'lfauto' : 'none'}`, 'UseDistortion=true', 'UseVignette=true', 'UseCA=false', '',
+    ...giroPp3(giro),
+    '[Sharpening]', `Enabled=${n('Sharpness') > 0}`, 'Method=usm', `Radius=${(n('SharpenRadius') || 0.5).toFixed(2)}`, `Amount=${Math.round(n('Sharpness') * 2)}`, 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', '',
+    '[Resize]', 'Enabled=true', 'Scale=1', 'AppliesTo=Cropped area', 'Method=Lanczos', 'DataSpecified=4', `Width=${lado}`, `Height=${lado}`, `LongEdge=${lado}`, `ShortEdge=${lado}`, 'AllowUpscaling=false', '',
+    '[PostResizeSharpening]', 'Enabled=true', 'Contrast=15', 'Method=rld', 'Radius=0.5', 'Amount=150', 'Threshold=20;80;2000;1200;', 'OnlyEdges=false', 'HalocontrolEnabled=false', 'DeconvRadius=0.45', 'DeconvAmount=60', 'DeconvDamping=0', 'DeconvIterations=100', '',
+    '[Color Management]', 'OutputProfile=RTv4_sRGB', 'OutputProfileIntent=Relative', 'OutputBPC=true', '',
+  ].join('\n') + '\n';
+}
+const giroPp3 = (giro) => (Math.abs(giro) >= 0.3 ? ['[Rotation]', `Degree=${Number(giro).toFixed(1)}`, '', '[Common Properties for Transformations]', 'AutoFill=true', ''] : []);
 
 // Grão de filme leve e quase imperceptível (mais nos meios-tons, nada nas luzes e sombras extremas). forca 1 = padrão Monte Filmes
 export async function granular(origem, destino, forca = 1) {
@@ -160,16 +174,19 @@ export async function revelar(cli, arquivo, destino, ajustes = {}) {
     // Endireitar obriga a cortar um pouco as bordas. Regra do Lucas: o arquivo principal fica SEM corte (original intacto)
     // e a versão endireitada e cortada é uma cópia à parte, na subpasta Endireitadas, com "-endireitada" no nome.
     const torta = Math.abs(giro) >= 0.3;
+    // o final "sRGB" do nome diz ao RawTherapee em que espaço de cor está a tabela
+    const hald = ajustes.preset ? await gravarHald(ajustes.preset, path.join(pasta, 'preset_sRGB.png'), { pb: !!ajustes.pb }) : null;
+    const forcaGrao = ajustes.grao ?? (ajustes.preset ? (parseFloat(ajustes.preset.crs.GrainAmount) || 0) / 10 : 1);
     const gerar = async (g, alvo) => {
-      await fsp.writeFile(pp3, perfil({ ...ajustes, cena, giro: g }));
+      await fsp.writeFile(pp3, hald ? perfilPreset({ ...ajustes, cena, hald, giro: g }) : perfil({ ...ajustes, cena, giro: g }));
       const tmp = path.join(pasta, 'saida.jpg');
       await fsp.rm(tmp, { force: true });
       // -d: perfil padrão por baixo, -p: estilo Monte Filmes por cima, -j92: qualidade 92, -Y: sobrescreve, -c: arquivo (sempre por último)
       await rodar(cli, ['-q', '-Y', '-d', '-p', pp3, '-o', tmp, '-j92', '-js3', '-c', arquivo]);
       if (!fs.existsSync(tmp)) throw new Error('o RawTherapee não gerou o JPG');
       await fsp.mkdir(path.dirname(alvo), { recursive: true });
-      if (ajustes.grao === 0) await fsp.copyFile(tmp, alvo);
-      else await granular(tmp, alvo, ajustes.grao ?? 1);
+      if (!forcaGrao) await fsp.copyFile(tmp, alvo);
+      else await granular(tmp, alvo, Math.min(3, forcaGrao));
     };
     await gerar(0, destino);
     if (torta && ajustes.info) {
@@ -181,6 +198,9 @@ export async function revelar(cli, arquivo, destino, ajustes = {}) {
   } finally { await fsp.rm(pasta, { recursive: true, force: true }).catch(() => {}); }
 }
 
+// O que veio da análise para esta foto: branco da cena, luz automática e o preset do lote
+export const automatico = (f) => ({ preset: f.preset || null, luzAuto: f.luzAuto || 0, ...(f.cena?.rb ? { cena: f.cena } : {}) });
+
 // Revela uma lista de fotos já em ordem: [{ arquivo, exp, temp, pb }] → N&F1.jpg, N&F2.jpg… em `saida`
 export async function revelarLista(cli, fotos, { iniciais, etapa = 'previa', saida, simultaneas = 2, aoAvancar } = {}) {
   const lado = LADO[etapa === 'completa' ? 'completa' : 'previa'];
@@ -190,7 +210,7 @@ export async function revelarLista(cli, fotos, { iniciais, etapa = 'previa', sai
     while (i < fotos.length) {
       const k = i++, f = fotos[k];
       const destino = path.join(saida, nomeFinal(iniciais, k + 1, etapa));
-      const info = {}; try { await revelar(cli, f.arquivo, destino, { exp: f.exp, temp: f.temp, pb: !!f.pb, lado, info }); feitos[k] = { ...f, jpg: destino, ...(info.endireitada ? { endireitada: info.endireitada, giro: info.giro } : {}) }; } catch (e) { erros.push({ ...f, erro: e.message }); }
+      const info = {}; try { await revelar(cli, f.arquivo, destino, { exp: f.exp, temp: f.temp, pb: !!f.pb, lado, info, ...automatico(f) }); feitos[k] = { ...f, jpg: destino, ...(info.endireitada ? { endireitada: info.endireitada, giro: info.giro } : {}) }; } catch (e) { erros.push({ ...f, erro: e.message }); }
       prontas++; if (aoAvancar) await aoAvancar(prontas, fotos.length);
     }
   }));

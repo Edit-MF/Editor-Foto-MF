@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
+import { luzDoPreset } from './preset.js';
 
 // Edição base Monte Filmes (teste): tirada das entregas do casamento N&F. Natural e quente, pretos suaves, verdes contidos.
 export const EDICAO = {
@@ -27,7 +28,15 @@ const MARCA = 'Monte Filmes Editor';
 const sinal = (n, casas = 0) => (n >= 0 ? '+' : '') + n.toFixed(casas);
 
 // A edição de uma foto: o estilo (cor ou preto e branco) com os ajustes da equipe (luz em stops, cor de -20 fria a +20 quente)
-export function edicaoPara({ exp = 0, temp = 0, pb = false } = {}) {
+// Com preset, vão todos os valores dele, mais a luz automática da cena. O branco fica como a câmera gravou (o Lightroom não aceita ajuste relativo em RAW).
+export function edicaoPara({ exp = 0, temp = 0, pb = false, preset = null, luzAuto = 0 } = {}) {
+  if (preset) {
+    const p = { Version: '16.0', ProcessVersion: '15.4', ...preset.crs, HasSettings: 'True', AlreadyApplied: 'False' };
+    p.Exposure2012 = sinal(luzDoPreset(preset, luzAuto, Math.max(-2, Math.min(2, Number(exp) || 0))), 2);
+    if (Number(temp)) p.IncrementalTemperature = sinal(Math.max(-30, Math.min(30, Math.round(Number(temp)))));
+    if (pb && p.ConvertToGrayscale !== 'True') for (const k of Object.keys(PB)) if (/Gray/.test(k)) p[k] = PB[k];
+    return p;
+  }
   const e = { ...EDICAO, ...(pb ? PB : {}) };
   const luz = Math.max(-2, Math.min(2, Number(exp) || 0)), cor = Math.max(-30, Math.min(30, Math.round(Number(temp) || 0)));
   e.Exposure2012 = sinal(parseFloat(e.Exposure2012) + luz, 2);
@@ -36,6 +45,17 @@ export function edicaoPara({ exp = 0, temp = 0, pb = false } = {}) {
 }
 
 export const sidecarDe = (arquivo) => arquivo.slice(0, -path.extname(arquivo).length) + '.xmp';
+const seq = (tag, pts) => `
+   <crs:${tag}>
+    <rdf:Seq>
+${pts.map((p) => `     <rdf:li>${p}</rdf:li>`).join('\n')}
+    </rdf:Seq>
+   </crs:${tag}>`;
+const blocos = (preset) => (!preset ? seq('ToneCurvePV2012', CURVA) : [['ToneCurvePV2012', preset.curva], ['ToneCurvePV2012Red', preset.curvaR], ['ToneCurvePV2012Green', preset.curvaG], ['ToneCurvePV2012Blue', preset.curvaB]]
+  .filter(([, c]) => c).map(([t, c]) => seq(t, c.map((p) => p.join(', ')))).join('') + (preset.look ? `
+   <crs:Look>
+    <rdf:Description crs:Name="${preset.look.nome}" crs:Amount="1" crs:UUID="${preset.look.uuid}" crs:Stubbed="true"/>
+   </crs:Look>` : ''));
 const attrs = (o, pre) => Object.entries(o).map(([k, v]) => `\n   ${pre}:${k}="${v}"`).join('');
 
 export function xmpNovo(estrelas, editar, ajustes) {
@@ -44,12 +64,7 @@ export function xmpNovo(estrelas, editar, ajustes) {
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
     xmlns:xmp="http://ns.adobe.com/xap/1.0/"${editar ? '\n    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"' : ''}
-   xmp:Rating="${estrelas}"${ajustes?.cor ? `\n   xmp:Label="${ajustes.cor}"` : ''}${ed ? attrs(ed, 'crs') : ''}>${editar ? `
-   <crs:ToneCurvePV2012>
-    <rdf:Seq>
-${CURVA.map((p) => `     <rdf:li>${p}</rdf:li>`).join('\n')}
-    </rdf:Seq>
-   </crs:ToneCurvePV2012>` : ''}
+   xmp:Rating="${estrelas}"${ajustes?.cor ? `\n   xmp:Label="${ajustes.cor}"` : ''}${ed ? attrs(ed, 'crs') : ''}>${editar ? blocos(ajustes?.preset) : ''}
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>
@@ -70,12 +85,7 @@ export function xmpAtualizado(txt, estrelas, editar, ajustes) {
   const temEdicao = /crs:HasSettings="True"|crs:Exposure2012/.test(s);
   if (editar && !temEdicao) {
     const ns = /xmlns:crs=/.test(s) ? '' : '\n    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"';
-    s = s.replace(/<rdf:Description\b([^>]*?)(\/?)>/, (m, a, fecha) => `<rdf:Description${a}${ns}${attrs(edicaoPara(ajustes), 'crs')}>${`
-   <crs:ToneCurvePV2012>
-    <rdf:Seq>
-${CURVA.map((p) => `     <rdf:li>${p}</rdf:li>`).join('\n')}
-    </rdf:Seq>
-   </crs:ToneCurvePV2012>`}${fecha ? '\n  </rdf:Description>' : ''}`);
+    s = s.replace(/<rdf:Description\b([^>]*?)(\/?)>/, (m, a, fecha) => `<rdf:Description${a}${ns}${attrs(edicaoPara(ajustes), 'crs')}>${blocos(ajustes?.preset)}${fecha ? '\n  </rdf:Description>' : ''}`);
   }
   return { texto: s, editou: editar && !temEdicao };
 }

@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { listarFotos, medir, darEstrelas, RAW } from './analise.js';
 import { gravar } from './xmp.js';
 import sharp from 'sharp';
-import { acharRawTherapee, revelarLista, revelar as revelarUma, LADO, pastaSaida, nomeFinal } from './revelar.js';
+import { acharRawTherapee, revelarLista, revelar as revelarUma, automatico, LADO, pastaSaida, nomeFinal } from './revelar.js';
+import { separarCenas } from './cenas.js';
+import { limparPreset } from './preset.js';
 import { prepararCameras, sincronizar } from './sincronizar.js';
 import * as drive from './drive.js';
 
@@ -106,12 +108,13 @@ async function analisar(lote) {
   // cada câmera (ou, sem câmera informada, cada pasta) vira uma página de seleção no site
   for (const f of fotos) if (!f.camera) { const partes = f.nome.split('›'); f.camera = partes.length > 1 ? partes[partes.length - 2] : ''; }
   darEstrelas(fotos);
+  const cenas = separarCenas(fotos); // branco e luz iguais nas fotos da mesma cena
   for (let i = 0; i < fotos.length; i += 30) {
     await api(`/lotes/${lote.id}/fotos`, { fotos: fotos.slice(i, i + 30).map((f) => ({ arquivo: f.nome, camera: f.camera, ordem: f.ordem, estrelas: f.estrelas, motivo: f.motivo, grupo: f.grupo, grupo_n: f.grupo_n,
-      nitidez: f.nitidez != null ? Math.round(f.nitidez) : null, luz: f.luz != null ? Math.round(f.luz) : null, tirada_em: f.quando ? new Date(f.quando).toISOString() : null, w: f.w, h: f.h, miniatura: f.miniatura, depois: f.depois, depois_pb: f.depois_pb })) });
+      nitidez: f.nitidez != null ? Math.round(f.nitidez) : null, luz: f.luz != null ? Math.round(f.luz) : null, tirada_em: f.quando ? new Date(f.quando).toISOString() : null, w: f.w, h: f.h, cena: f.cena, rb: f.branco?.rb, gb: f.branco?.gb, aj: f.branco?.aj, luz_auto: f.luz_auto, miniatura: f.miniatura, depois: f.depois, depois_pb: f.depois_pb })) });
   }
   const c = (n) => fotos.filter((f) => f.estrelas === n).length;
-  const aviso = [`Li ${fotos.length} fotos em ${pastasDo(lote).length - lista.faltam.length} pasta(s), com todas as subpastas.`, lista.faltam.length ? `Não achei: ${lista.faltam.join(', ')}.` : '', sinc].filter(Boolean).join(' ');
+  const aviso = [`Li ${fotos.length} fotos em ${pastasDo(lote).length - lista.faltam.length} pasta(s), com todas as subpastas, e achei ${cenas} cena(s) de luz.`, lista.faltam.length ? `Não achei: ${lista.faltam.join(', ')}.` : '', sinc].filter(Boolean).join(' ');
   await api(`/lotes/${lote.id}/progresso`, { status: 'selecao', total: fotos.length, analisadas: fotos.length, msg: aviso });
   log(`✅ ${lote.nome}: ${c(5)} com 5 estrelas, ${c(3)} com 3, ${c(1)} com 1. Esperando a aprovação no site.`);
 }
@@ -121,15 +124,15 @@ async function gravarLote(lote) {
   if (!fs.existsSync(lote.pasta)) return api(`/lotes/${lote.id}/progresso`, { status: 'erro', msg: `Não encontrei a pasta ${lote.pasta} neste computador.` });
   const porNome = new Map((await listarTudo(lote)).fotos.map((x) => [x.nome, x.caminho]));
   let estrelas = 0, editadas = 0, jpg = 0, faltam = 0;
-  const revelar = [];
+  const revelar = [], preset = limparPreset(lote.preset); // null = estilo Monte Filmes
   for (const f of [...lote.fotos].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))) {
     const arq = porNome.get(f.arquivo);
     if (!arq) { faltam++; continue; }
     if (!RAW.has(path.extname(arq).toLowerCase())) { jpg++; continue; }
     const editar = f.estrelas === 5 || (lote.incluir3 && f.estrelas === 3);
-    if (editar) revelar.push({ arquivo: arq, nome: f.arquivo, limpar: f.limpar !== 0, areas: (() => { try { return JSON.parse(f.areas || '[]'); } catch { return []; } })(), exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
+    if (editar) revelar.push({ arquivo: arq, nome: f.arquivo, limpar: f.limpar !== 0, areas: (() => { try { return JSON.parse(f.areas || '[]'); } catch { return []; } })(), exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb', preset, luzAuto: f.luz_auto, cena: f.rb ? { rb: f.rb, gb: f.gb, aj: f.aj } : null });
     if (!CFG.xmp) continue; // XMP=nao: não escreve nada ao lado dos RAW
-    const r = await gravar(arq, f.estrelas, editar, { cor: f.cor, exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb' });
+    const r = await gravar(arq, f.estrelas, editar, { cor: f.cor, exp: f.exp, temp: f.temp, pb: f.pb != null ? !!f.pb : lote.estilo === 'pb', preset, luzAuto: f.luz_auto });
     estrelas++; if (r.editou) editadas++;
   }
   const pre = lote.iniciais || 'MF', previa = lote.etapa !== 'completa';
@@ -154,7 +157,7 @@ async function gravarLote(lote) {
         try {
           if (await limpeza.fracaoClara(f.jpg) >= 0.03) {
             const esc = f.jpg.replace(/\.jpg$/i, '.escuro.jpg');
-            await revelarUma(cli, f.arquivo, esc, { exp: (Number(f.exp) || 0) - 1, temp: f.temp, pb: !!f.pb, lado: LADO[etapa === 'completa' ? 'completa' : 'previa'], grao: 0, giro: 0 });
+            await revelarUma(cli, f.arquivo, esc, { exp: (Number(f.exp) || 0) - 1, temp: f.temp, pb: !!f.pb, lado: LADO[etapa === 'completa' ? 'completa' : 'previa'], grao: 0, giro: 0, ...automatico(f) });
             const c = await limpeza.recuperarCeu(f.jpg, f.jpg, { escuro: esc });
             fs.rmSync(esc, { force: true });
             if (c.mudou) f.limpezas += 'Céu recuperado · ';
