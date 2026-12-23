@@ -92,7 +92,7 @@ function porMatiz(valores, h) {
 // Calibração da câmera: gira e satura os primários sem mexer no que é neutro (branco e cinza ficam iguais)
 function calibracao(n) {
   const col = [['Red', 0, 1], ['Green', 120, 1], ['Blue', 240, 1]].map(([k, h0, sinal]) => {
-    const h = h0 + sinal * n(k + 'Hue') * 0.15, s = 1 + n(k + 'Saturation') * 0.005;
+    const h = h0 + sinal * n(k + 'Hue') * 0.05, s = 1 + n(k + 'Saturation') * 0.005;
     const c = rgb(h, 1, 1), y = luma(...c), y0 = luma(...rgb(h0, 1, 1));
     return c.map((v) => (y + (v - y) * s) * (y0 / y));
   });
@@ -175,7 +175,7 @@ export function tabela(preset, N, opts) {
 export function aplicarTabela(px, tab, N, { r = 1, b = 1, ev = 0 } = {}) {
   const out = Buffer.alloc(px.length), e = 2 ** ev;
   // clarear sem estourar: a parte alta encosta no branco aos poucos
-  const entrada = (g) => Float32Array.from({ length: 256 }, (_, i) => { const v = linear(lim((i / 255) * g)) * e; return lim(gama(e > 1 && v > 0.6 ? 0.6 + 0.4 * (1 - Math.exp(-(v - 0.6) / 0.4)) : v)) * (N - 1); });
+  const entrada = (g) => Float32Array.from({ length: 256 }, (_, i) => { const v = linear(i / 255) * e; return ganhoNoTom(lim(gama(e > 1 && v > 0.6 ? 0.6 + 0.4 * (1 - Math.exp(-(v - 0.6) / 0.4)) : v)), g, r > b) * (N - 1); });
   const E = [entrada(r), entrada(1), entrada(b)], N3 = N * 3, NN3 = N * N * 3;
   for (let i = 0; i + 2 < px.length; i += 3) {
     const x = E[0][px[i]], y = E[1][px[i + 1]], z = E[2][px[i + 2]];
@@ -206,6 +206,18 @@ export function ganhos(cena, temp = 0, interna = ESTILO.interna) {
   c *= ajuste * (Number(cena?.aj) || 1);
   return { r: Math.sqrt(c), b: 1 / Math.sqrt(c), interna: rb > INTERNA };
 }
+// Branco no estilo de um preset: o "meio-termo" escolhido pelo Lucas, perto da metade do calor que o Aftershoot dá.
+// Cena que já é bem amarela (abajur) esquenta menos.
+export const CALOR = 0.24;
+export function ganhosPreset(cena, temp = 0) {
+  const g = ganhos(cena, temp), rb = cena?.rb || 1;
+  const k = Math.sqrt(1 + CALOR * (g.interna ? 1 - 0.75 * suave(1.15, 1.5, rb) : 0.4));
+  // tira mais azul do que põe vermelho: fica creme, e não rosado
+  return { r: g.r * k ** 0.6, b: g.b / k ** 1.4, interna: g.interna };
+}
+// Ganho num canal (0 a 1). Ao esquentar, some aos poucos perto do branco, para o vestido e as luzes não ficarem amarelos nem rosados
+export const ganhoNoTom = (v, g, quente) => lim(v * (1 + (g - 1) * (quente ? 1 - suave(0.72, 0.98, v) : 1)));
+
 // Exposição total num preset: a do preset + a automática da cena + a da equipe. O automático nunca passa de +0,75 no total.
 export const TETO_LUZ = 0.75;
 export const luzDoPreset = (preset, auto = 0, exp = 0) => {

@@ -15,7 +15,7 @@ import { html, raw, dmy, dmyHm, back } from './util.js';
 import { precisaLogin } from './auth.js';
 import { layout } from './layout.js';
 import { criarRecuperacao } from './equipe.js';
-import { lerPreset, limparPreset, tabela, aplicarTabela, ganhos, luzDoPreset } from '../programa-pc/preset.js';
+import { lerPreset, limparPreset, tabela, aplicarTabela, ganhosPreset, luzDoPreset } from '../programa-pc/preset.js';
 import { entenderBriefing, temClaude } from './briefing.js';
 
 q.exec(`CREATE TABLE IF NOT EXISTS lotes(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, iniciais TEXT DEFAULT '', data_evento TEXT, pasta TEXT NOT NULL,
@@ -463,13 +463,13 @@ router.get('/mini/:id', async (req, res, next) => {
 // Miniatura com o visual do preset: a mesma tabela de cor, branco e luz que o computador usa no JPG final. Fica guardada em disco.
 const TABELAS = new Map(), LADO_TAB = 33;
 async function previaPreset(x, p, pb) {
-  const origem = path.join(THUMBS, x.thumb), chave = sha([p.id, p.versao, pb, x.rb, x.aj, x.luz_auto, fs.statSync(origem).mtimeMs].join('|')).slice(0, 10);
+  const origem = path.join(THUMBS, x.thumb), chave = sha(['calor-2', p.id, p.versao, pb, x.rb, x.aj, x.luz_auto, fs.statSync(origem).mtimeMs].join('|')).slice(0, 10);
   const nome = x.thumb.replace(/\.jpg$/, `-p${p.id}${pb ? 'b' : ''}-${chave}.jpg`), destino = path.join(THUMBS, nome);
   if (fs.existsSync(destino)) return nome;
   const kt = `${p.id}|${p.versao}|${pb}`;
   if (!TABELAS.has(kt)) { if (TABELAS.size >= 8) TABELAS.delete(TABELAS.keys().next().value); TABELAS.set(kt, tabela(p.dados, LADO_TAB, { pb })); }
   const { data, info } = await sharp(origem).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
-  const g = ganhos(x.rb ? { rb: x.rb, aj: x.aj } : null);
+  const g = ganhosPreset(x.rb ? { rb: x.rb, aj: x.aj } : null);
   const px = aplicarTabela(data, TABELAS.get(kt), LADO_TAB, { r: g.r, b: g.b, ev: luzDoPreset(p.dados, x.luz_auto) });
   const tmp = `${destino}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   await sharp(px, { raw: { width: info.width, height: info.height, channels: 3 } }).jpeg({ quality: 76, mozjpeg: true }).toFile(tmp);
@@ -506,7 +506,7 @@ router.get('/lote/:id/edicao', (req, res, next) => {
   const fotos = q.all(`SELECT * FROM fotos WHERE ${naEdicao(l)} ORDER BY ordem LIMIT ? OFFSET ?`, POR_PAG_ED, (pg - 1) * POR_PAG_ED);
   const ajustadas = q.get(`SELECT COUNT(*) n FROM fotos WHERE ${naEdicao(l)} AND (exp!=0 OR temp!=0 OR pb IS NOT NULL)`).n;
   const trava = !mudavel(l), pbLote = l.estilo === 'pb', revisar = ['revisao', 'entregue', 'entregar'].includes(l.status);
-  const pre = presetDe(l.estilo), master = req.user.papel === 'master', vCor = pre ? `p${pre.id}&r=${pre.versao}` : 'depois', vPb = pre ? `p${pre.id}b&r=${pre.versao}` : 'pb';
+  const pre = presetDe(l.estilo), master = req.user.papel === 'master', vCor = pre ? `p${pre.id}&r=${pre.versao}.2` : 'depois', vPb = pre ? `p${pre.id}b&r=${pre.versao}.2` : 'pb';
   const nCenas = q.get(`SELECT COUNT(DISTINCT cena) n FROM fotos WHERE ${naEdicao(l)}`).n, semCena = q.get(`SELECT COUNT(*) n FROM fotos WHERE ${naEdicao(l)} AND rb IS NULL`).n;
   const limpas = q.get(`SELECT COUNT(*) n FROM fotos WHERE ${naEdicao(l)} AND limpezas!='' AND limpar=1`).n;
   res.send(layout(req, 'lotes', `${l.nome} · Edição`, html`

@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import sharp from 'sharp';
 sharp.cache(false); // no Windows o cache do sharp segura o arquivo aberto e impede de trocá-lo
 import { previas, corDaLuz } from './analise.js';
-import { ganhos, ESTILO, tabela, luzDoPreset } from './preset.js';
+import { ganhos, ganhosPreset, ganhoNoTom, ESTILO, tabela, luzDoPreset } from './preset.js';
 export { ganhos, ESTILO };
 import { anguloParaEndireitar } from './nivelar.js';
 
@@ -115,14 +115,15 @@ export async function gravarHald(preset, destino, { pb = false } = {}) {
 // e aplica a tabela de cor do preset por cima.
 export function perfilPreset({ preset, hald, exp = 0, temp = 0, luzAuto = 0, lado = LADO.previa, cena = null, giro = 0 } = {}) {
   const n = (k) => parseFloat(preset.crs[k]) || 0;
-  const gn = ganhos(cena, Math.max(-30, Math.min(30, Number(temp) || 0)));
+  const gn = ganhosPreset(cena, Math.max(-30, Math.min(30, Number(temp) || 0)));
+  const canal = (g) => '1;' + Array.from({ length: 11 }, (_, i) => `${(i / 10).toFixed(2)};${ganhoNoTom(i / 10, g, gn.r > gn.b).toFixed(4)};`).join('');
   const luz = luzDoPreset(preset, luzAuto, Math.max(-2, Math.min(2, Number(exp) || 0)));
   return [
     '[Version]', 'AppVersion=5.10', 'Version=349', '',
     '[Exposure]', 'Auto=false', `Compensation=${luz.toFixed(2)}`, 'Brightness=0', 'Contrast=0', 'Saturation=0', 'Black=0',
     'HighlightCompr=58', 'HighlightComprThreshold=0', 'ShadowCompr=0', 'HistogramMatching=true', 'CurveFromHistogramMatching=false', 'Curve2=0;', '',
     '[HLRecovery]', 'Enabled=true', 'Method=Coloropp', '',
-    '[RGB Curves]', 'Enabled=true', 'LumaMode=false', `rCurve=${ganho(gn.r)}`, 'gCurve=0;', `bCurve=${ganho(gn.b)}`, '',
+    '[RGB Curves]', 'Enabled=true', 'LumaMode=false', `rCurve=${canal(gn.r)}`, 'gCurve=0;', `bCurve=${canal(gn.b)}`, '',
     '[Film Simulation]', 'Enabled=true', `ClutFilename=${hald.replace(/\\/g, '/')}`, 'Strength=100', '',
     '[LensProfile]', `LcMode=${n('LensProfileEnable') ? 'lfauto' : 'none'}`, 'UseDistortion=true', 'UseVignette=true', 'UseCA=false', '',
     ...giroPp3(giro),

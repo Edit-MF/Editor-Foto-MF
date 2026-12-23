@@ -142,6 +142,10 @@ ok(atraso(T(15, 40, 0), '15:42:10') === 130000 && atraso(T(0, 5), '23:55') === -
   ok(m.width === 512 && m.height === 512 && m.depth === 'ushort' && hp[63 * 3] === 255 && hp[63 * 3 + 1] === 0, 'Tabela Hald de 16 bits para o RawTherapee');
   ok(/ClutFilename=.*h_sRGB\.png/.test(perfilPreset({ preset: p, hald })) && /Compensation=0\.75/.test(perfilPreset({ preset: p, hald, luzAuto: 0.9 })), 'Perfil do preset usa a tabela, e a luz automática respeita o teto');
   ok(luzDoPreset(p, 0.9, 0.5) === TETO_LUZ + 0.5 && luzAutomatica({ luz: 90, alta: 250 }) === 0 && luzAutomatica({ luz: 90, alta: 180 }) > 0.2, 'Não clareia foto que já tem branco no limite; a equipe pode passar do teto');
+  const { ganhosPreset, ganhoNoTom, ganhos } = await import('./preset.js');
+  const q1 = ganhosPreset({ rb: 1.13 }), q0 = ganhos({ rb: 1.13 }), am = ganhosPreset({ rb: 1.55 });
+  ok(q1.r / q1.b > (q0.r / q0.b) * 1.1 && am.r < am.b, 'O preset aquece a cena (meio-termo), mas abajur bem amarelo continua sendo corrigido');
+  ok(ganhoNoTom(1, 0.92, true) === 1 && ganhoNoTom(0.5, 0.92, true) < 0.47 && Array.from({ length: 100 }, (_, i) => i / 100).every((v) => ganhoNoTom(v + 0.01, 1.12, true) >= ganhoNoTom(v, 1.12, true)), 'O calor some perto do branco, para o vestido não ficar rosado');
   // cenas: quarto quente (uma foto estranha no meio), depois varanda fria, e outra câmera ao mesmo tempo
   const T0 = Date.UTC(2026, 11, 19, 18), ft = [];
   for (let i = 0; i < 10; i++) ft.push({ camera: 'Dan', quando: T0 + i * 2000, rb: i === 4 ? 1.8 : 1.3 + (i % 3) * 0.01, gb: 1.1, luz: 100 + (i % 2) * 6, alta: 190 });
